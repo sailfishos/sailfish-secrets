@@ -10,9 +10,16 @@
 #include "devicelockbrokerclient_p.h"
 #include "keymintdevicelocknotifier_p.h"
 #include "masterkeymanager_p.h"
+#include "recoverymarker_p.h"
 
 #include <QtCore/QObject>
+#include <QtCore/QPointer>
 #include <QtCore/QSet>
+#include <QtCore/QTimer>
+
+#if defined(HAS_NEMO_NOTIFICATIONS)
+class Notification;
+#endif
 
 namespace Sailfish {
 namespace Crypto {
@@ -58,6 +65,7 @@ private Q_SLOTS:
                               const QByteArray &transactionId);
     void brokerCommandCompleted(quint64 requestId, qint32 status);
     void sessionExplicitlyLocked();
+    void recoveryNotificationClicked();
 
 private:
     enum PendingOperation {
@@ -85,6 +93,11 @@ private:
     void abortPendingOperation();
     bool setPendingRoot(const QByteArray &rootKey);
     void clearPendingRoot();
+    void offerRecoveryNotification();
+    void dismissRecoveryNotification();
+    void beginInteractiveRecovery();
+    void rearmPassiveBootstrap();
+    bool recoveryMarkerMatchesStore() const;
     void sendLifecycleAcknowledgement(
             const QByteArray &transactionId,
             DeviceLockBrokerClient::LifecycleEvent event);
@@ -99,6 +112,10 @@ private:
     DeviceLockBrokerClient::State m_state;
     bool m_haveState;
     bool m_sessionUnlocked;
+    bool m_internalLock;
+    bool m_interactiveAuthentication;
+    int m_passiveRetryCount;
+    QTimer m_passiveRetryTimer;
     bool m_reconnectScheduled;
     PendingOperation m_pendingOperation;
     quint64 m_pendingChallenge;
@@ -107,6 +124,9 @@ private:
     QByteArray m_pendingRoot;
     QByteArray m_removedTransactionId;
     QSet<quint64> m_lifecycleAcknowledgements;
+#if defined(HAS_NEMO_NOTIFICATIONS)
+    QPointer<Notification> m_recoveryNotification;
+#endif
 };
 
 } // namespace ApiImpl

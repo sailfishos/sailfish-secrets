@@ -16,6 +16,10 @@
 #include <QtCore/QStandardPaths>
 #include <QtCore/QTimer>
 
+#if defined(HAS_NEMO_NOTIFICATIONS)
+#include <notification.h>
+#endif
+
 #include <openssl/crypto.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -51,11 +55,21 @@ MasterKeyController::MasterKeyController(
     , m_keyMint(Q_NULLPTR)
     , m_haveState(false)
     , m_sessionUnlocked(false)
+    , m_internalLock(false)
+    , m_interactiveAuthentication(false)
+    , m_passiveRetryCount(0)
     , m_reconnectScheduled(false)
     , m_pendingOperation(NoPendingOperation)
     , m_pendingChallenge(0)
     , m_bootstrapRequestId(0)
+#if defined(HAS_NEMO_NOTIFICATIONS)
+    , m_recoveryNotification(Q_NULLPTR)
+#endif
 {
+    m_passiveRetryTimer.setSingleShot(true);
+    m_passiveRetryTimer.setInterval(1000);
+    connect(&m_passiveRetryTimer, &QTimer::timeout,
+            this, &MasterKeyController::rearmPassiveBootstrap);
     connect(&m_broker, &DeviceLockBrokerClient::connected,
             this, &MasterKeyController::brokerConnected);
     connect(&m_broker, &DeviceLockBrokerClient::unavailable,
@@ -100,6 +114,11 @@ bool MasterKeyController::start(QString *errorMessage)
     if (!m_store.prepare(errorMessage) || !restoreReset(errorMessage)) {
         return false;
     }
+    RecoveryMarker::Identity previousIdentity;
+    if (!RecoveryMarker::read(&previousIdentity)) {
+        // Notifications may outlive the daemon, or even the preceding boot.
+        dismissRecoveryNotification();
+    }
     m_broker.connectToBroker();
     return true;
 }
@@ -143,6 +162,7 @@ void MasterKeyController::brokerUnavailable()
                 << keyMintLockError;
     }
     m_haveState = false;
+    dismissRecoveryNotification();
     lockSession();
     if (!m_reconnectScheduled) {
         m_reconnectScheduled = true;
@@ -166,6 +186,10 @@ void MasterKeyController::brokerStateChanged(
                 state, &identityChanged, &keyMintLockError);
     m_state = state;
     m_haveState = true;
+    if (identityChanged || (stateCanBootstrap() && !recoveryMarkerMatchesStore())) {
+        RecoveryMarker::clear();
+        dismissRecoveryNotification();
+    }
     if (!keyMintLockUpdated) {
         qCWarning(lcSailfishSecretsDaemon)
                 << "Unable to propagate the device-lock state to KeyMint:"
@@ -234,6 +258,8 @@ void MasterKeyController::processState()
 
 void MasterKeyController::beginCreateMasterKey()
 {
+    RecoveryMarker::clear();
+    dismissRecoveryNotification();
     QByteArray rootKey = MasterKeyDerivation::randomRootKey();
     if (rootKey.size() != 32 || !setPendingRoot(rootKey)) {
         MasterKeyDerivation::clear(&rootKey);
@@ -260,6 +286,7 @@ void MasterKeyController::beginCreateMasterKey()
     m_bootstrapRequestId = m_broker.registerBootstrap(challenge);
     if (!m_bootstrapRequestId) {
         abortPendingOperation();
+        return;
     }
 }
 
@@ -281,7 +308,9 @@ void MasterKeyController::beginOpenMasterKey(const MasterKeyEnvelope &envelope)
     m_bootstrapRequestId = m_broker.registerBootstrap(challenge);
     if (!m_bootstrapRequestId) {
         abortPendingOperation();
+        return;
     }
+    offerRecoveryNotification();
 }
 
 void MasterKeyController::brokerCommandCompleted(quint64 requestId, qint32 status)
@@ -291,7 +320,16 @@ void MasterKeyController::brokerCommandCompleted(quint64 requestId, qint32 statu
         qCWarning(lcSailfishSecretsDaemon)
                 << "DeviceLock rejected Secrets bootstrap authentication:" << status;
         m_bootstrapRequestId = 0;
+        const bool interactive = m_interactiveAuthentication;
+        m_interactiveAuthentication = false;
         abortPendingOperation();
+        if (interactive) {
+            rearmPassiveBootstrap();
+        } else if ((status == DeviceLockBrokerClient::Busy
+                    || status == DeviceLockBrokerClient::Unavailable)
+                   && recoveryMarkerMatchesStore() && ++m_passiveRetryCount <= 3) {
+            m_passiveRetryTimer.start();
+        }
         return;
     }
     if (m_lifecycleAcknowledgements.contains(requestId)) {
@@ -312,12 +350,17 @@ void MasterKeyController::brokerAuthenticationCompleted(
         return;
     }
     m_bootstrapRequestId = 0;
+    const bool interactive = m_interactiveAuthentication;
+    m_interactiveAuthentication = false;
     if (authentication.status != DeviceLockBrokerClient::Ok
             || authentication.actualMethod != DeviceLockBrokerClient::Pin
             || authentication.challenge != m_pendingChallenge
             || authentication.secureUserId != m_state.secureUserId
             || authentication.identityEpoch != m_state.identityEpoch) {
         abortPendingOperation();
+        if (interactive) {
+            rearmPassiveBootstrap();
+        }
         return;
     }
 
@@ -364,11 +407,145 @@ void MasterKeyController::brokerAuthenticationCompleted(
                     << "Unable to open the KeyMint Secrets master key"
                     << result.errorMessage() << error;
             abortPendingOperation();
+            if (interactive) {
+                rearmPassiveBootstrap();
+            }
             return;
         }
         m_pendingChallenge = 0;
     }
     abortPendingOperation();
+    dismissRecoveryNotification();
+}
+
+bool MasterKeyController::recoveryMarkerMatchesStore() const
+{
+    RecoveryMarker::Identity identity;
+    identity.sailfishUserId = m_state.sailfishUserId;
+    identity.secureUserId = m_state.secureUserId;
+    identity.identityEpoch = m_state.identityEpoch;
+    return RecoveryMarker::matches(identity);
+}
+
+void MasterKeyController::offerRecoveryNotification()
+{
+#if defined(HAS_NEMO_NOTIFICATIONS)
+    if (m_pendingOperation != OpenMasterKeyOperation || m_sessionUnlocked
+            || !m_masterKey || !stateCanBootstrap() || !recoveryMarkerMatchesStore()) {
+        return;
+    }
+    QByteArray transaction;
+    QString error;
+    MasterKeyStore::ResetReason reason = MasterKeyStore::CredentialRemovalReset;
+    if (m_store.resetStage(&transaction, &error, &reason) != MasterKeyStore::NoReset
+            || !error.isEmpty()) {
+        return;
+    }
+    if (m_recoveryNotification) {
+        return;
+    }
+    const QList<QObject *> existing = Notification::notificationsByCategory(
+                QStringLiteral("x-sailfish.secrets.recovery"));
+    // Recreate stale notifications: Lipstick does not update their app icon,
+    // and callback-free actions are not restored by Nemo Notifications.
+    for (QObject *object : existing) {
+        Notification *notification = qobject_cast<Notification *>(object);
+        if (notification) {
+            notification->close();
+        }
+        delete object;
+    }
+    m_recoveryNotification = new Notification(this);
+    m_recoveryNotification->setCategory(
+                QStringLiteral("x-sailfish.secrets.recovery"));
+    m_recoveryNotification->setAppName(
+                //: Notification application name for the Secrets recovery notification
+                //% "Device security"
+                qtTrId("sailfish_secrets-no-recovery_appname"));
+    m_recoveryNotification->setAppIcon(QStringLiteral("icon-launcher-lock"));
+    m_recoveryNotification->setSummary(
+                //: Notification summary shown when protected app data is locked after a restart
+                //% "Protected data is locked"
+                qtTrId("sailfish_secrets-no-recovery_summary"));
+    m_recoveryNotification->setBody(
+                //: Notification body inviting the user to unlock protected app data
+                //% "Tap to unlock with your device security code."
+                qtTrId("sailfish_secrets-no-recovery_body"));
+    m_recoveryNotification->setResident(true);
+    m_recoveryNotification->setExpireTimeout(0);
+    m_recoveryNotification->setRemoteAction(
+                Notification::remoteAction(QStringLiteral("default"), QString()));
+    connect(m_recoveryNotification, &Notification::clicked,
+            this, &MasterKeyController::recoveryNotificationClicked,
+            Qt::UniqueConnection);
+    m_recoveryNotification->publish();
+#endif
+}
+
+void MasterKeyController::dismissRecoveryNotification()
+{
+#if defined(HAS_NEMO_NOTIFICATIONS)
+    Notification *notification = m_recoveryNotification;
+    m_recoveryNotification = Q_NULLPTR;
+    if (notification) {
+        notification->close();
+        notification->deleteLater();
+    } else {
+        const QList<QObject *> existing = Notification::notificationsByCategory(
+                    QStringLiteral("x-sailfish.secrets.recovery"));
+        for (QObject *object : existing) {
+            Notification *previous = qobject_cast<Notification *>(object);
+            if (previous) {
+                previous->close();
+            }
+            delete object;
+        }
+    }
+#endif
+}
+
+void MasterKeyController::recoveryNotificationClicked()
+{
+    beginInteractiveRecovery();
+}
+
+void MasterKeyController::beginInteractiveRecovery()
+{
+    if (m_interactiveAuthentication || !recoveryMarkerMatchesStore()) {
+        return;
+    }
+    m_passiveRetryCount = 0;
+    m_passiveRetryTimer.stop();
+    // A previous passive registration may have failed while another native
+    // authentication was active. A new tap must be able to try again.
+    if (m_pendingOperation == NoPendingOperation) {
+        processState();
+    }
+    if (m_pendingOperation != OpenMasterKeyOperation
+            || !m_pendingChallenge || !stateCanBootstrap()) {
+        return;
+    }
+    const quint64 passiveRequestId = m_bootstrapRequestId;
+    m_bootstrapRequestId = 0;
+    m_interactiveAuthentication = true;
+    if (passiveRequestId) {
+        m_broker.cancel(passiveRequestId);
+    }
+    m_bootstrapRequestId = m_broker.authenticate(m_pendingChallenge);
+    if (!m_bootstrapRequestId) {
+        m_interactiveAuthentication = false;
+        abortPendingOperation();
+        rearmPassiveBootstrap();
+    }
+}
+
+void MasterKeyController::rearmPassiveBootstrap()
+{
+    if (!stateCanBootstrap() || m_sessionUnlocked || !m_masterKey
+            || m_pendingOperation != NoPendingOperation) {
+        return;
+    }
+    processState();
 }
 
 bool MasterKeyController::unlockWithRoot(
@@ -381,6 +558,13 @@ bool MasterKeyController::unlockWithRoot(
         return false;
     }
     m_sessionUnlocked = true;
+
+    RecoveryMarker::Identity identity;
+    identity.sailfishUserId = envelope.sailfishUserId;
+    identity.secureUserId = envelope.secureUserId;
+    identity.identityEpoch = envelope.identityEpoch;
+    RecoveryMarker::write(identity);
+    m_passiveRetryCount = 0;
 
     return true;
 }
@@ -406,6 +590,8 @@ void MasterKeyController::brokerLifecycleEvent(
 
     if (event == DeviceLockBrokerClient::RemovePending
             || event == DeviceLockBrokerClient::IdentityInvalidated) {
+        RecoveryMarker::clear();
+        dismissRecoveryNotification();
         QString error;
         const MasterKeyStore::ResetReason reason
                 = event == DeviceLockBrokerClient::RemovePending
@@ -435,6 +621,8 @@ void MasterKeyController::brokerLifecycleEvent(
         return;
     }
     if (event == DeviceLockBrokerClient::UserChanged) {
+        RecoveryMarker::clear();
+        dismissRecoveryNotification();
         lockSession();
     }
     m_broker.getState();
@@ -491,6 +679,8 @@ bool MasterKeyController::resumeReset(
         return true;
     }
 
+    RecoveryMarker::clear();
+    dismissRecoveryNotification();
     if (stage == MasterKeyStore::ResetStarted) {
         lockSession();
         if (!m_store.deleteForReset(errorMessage)) {
@@ -498,15 +688,14 @@ bool MasterKeyController::resumeReset(
         }
         stage = MasterKeyStore::StorageDeleted;
     }
-    QByteArray generationTransaction;
+    quint64 generation = 0;
     if (stage == MasterKeyStore::StorageDeleted) {
-        if (!m_store.commitResetGeneration(Q_NULLPTR, errorMessage)) {
+        if (!m_store.commitResetGeneration(&generation, errorMessage)) {
             return false;
         }
-        generationTransaction = transactionId;
         stage = MasterKeyStore::GenerationCommitted;
     } else {
-        m_store.generation(errorMessage, &generationTransaction);
+        generation = m_store.generation(errorMessage);
         if (errorMessage && !errorMessage->isEmpty()) {
             return false;
         }
@@ -518,27 +707,19 @@ bool MasterKeyController::resumeReset(
         stage = MasterKeyStore::LifecycleAcknowledged;
     }
 
+    if (reason == MasterKeyStore::AlphaMigrationReset
+            && stage >= MasterKeyStore::LifecycleAcknowledged) {
+        if (!m_store.finishReset(errorMessage)) {
+            return false;
+        }
+        return true;
+    }
     if (acknowledgeBroker
             && reason == MasterKeyStore::CredentialRemovalReset
             && event == DeviceLockBrokerClient::RemovePending
             && stage >= MasterKeyStore::LifecycleAcknowledged) {
         sendLifecycleAcknowledgement(transactionId,
                                      DeviceLockBrokerClient::RemovePending);
-    }
-    if (stage == MasterKeyStore::LifecycleAcknowledged
-            && (reason == MasterKeyStore::AlphaMigrationReset
-                || reason == MasterKeyStore::IdentityInvalidationReset
-                || (reason == MasterKeyStore::CredentialRemovalReset
-                    && (m_removedTransactionId == transactionId
-                        // finishReset() first clears the generation's
-                        // transaction id, then removes the reset marker.  An
-                        // empty id therefore recovers a crash between those
-                        // two durable steps without waiting for a one-shot
-                        // Removed event to be replayed.
-                        || generationTransaction.isEmpty())))) {
-        if (!m_store.finishReset(errorMessage)) {
-            return false;
-        }
     }
     return true;
 }
@@ -555,24 +736,34 @@ void MasterKeyController::sendLifecycleAcknowledgement(
 
 void MasterKeyController::lockSession()
 {
+    dismissRecoveryNotification();
     abortPendingOperation();
     if (m_sessionUnlocked && !m_secrets->lockPlugins()) {
         qCWarning(lcSailfishSecretsDaemon) << "Unable to close every Secrets database";
     }
     m_sessionUnlocked = false;
     if (!m_secrets->masterLocked()) {
+        m_internalLock = true;
         m_secrets->lockMasterKey();
+        m_internalLock = false;
     }
 }
 
 void MasterKeyController::sessionExplicitlyLocked()
 {
+    if (m_internalLock) {
+        return;
+    }
+    RecoveryMarker::clear();
+    dismissRecoveryNotification();
     m_sessionUnlocked = false;
     abortPendingOperation();
 }
 
 void MasterKeyController::abortPendingOperation()
 {
+    m_interactiveAuthentication = false;
+    m_passiveRetryTimer.stop();
     if (m_bootstrapRequestId) {
         m_broker.cancel(m_bootstrapRequestId);
     }

@@ -6,17 +6,15 @@
 
 #include "keymintcryptoplugin.h"
 #include "keymintbinderclient_p.h"
+#include "keymintnative_p.h"
+#include <QtCore/QTimer>
+#include <QtConcurrent/QtConcurrentRun>
+#include <openssl/crypto.h>
 
 using namespace Sailfish::Crypto;
 using namespace Sailfish::Crypto::Daemon::Plugins;
 
 namespace {
-
-Result notSupported()
-{
-    return Result(Result::OperationNotSupportedError,
-                  QStringLiteral("Operation is not exposed by the KeyMint plugin"));
-}
 
 Result masterKeyResult(const KeyMintBinderClient::CallResult &result,
                        Result::ErrorCode keyMintError)
@@ -53,11 +51,25 @@ Result keyMintResult(const KeyMintBinderClient::CallResult &result,
 KeyMintCryptoPlugin::KeyMintCryptoPlugin(QObject *parent)
     : QObject(parent)
     , m_client(new KeyMintBinderClient)
+    , m_native(new KeyMintNativeState)
 {
+    QTimer *expiry = new QTimer(this);
+    connect(expiry, &QTimer::timeout, this, [this] {
+        if (!m_native->expiry.isRunning()) {
+            m_native->expiry = QtConcurrent::run(this, &KeyMintCryptoPlugin::expireCipherSessions);
+        }
+    });
+    expiry->start(60000);
 }
 
 KeyMintCryptoPlugin::~KeyMintCryptoPlugin()
 {
+    m_native->expiry.waitForFinished();
+    for (KeyMintNativeSession &session : m_native->sessions) {
+        if (session.handle) m_client->abort(session.handle);
+        if (!session.pending.isEmpty()) OPENSSL_cleanse(session.pending.data(), session.pending.size());
+    }
+    delete m_native;
     delete m_client;
 }
 
@@ -76,70 +88,31 @@ int KeyMintCryptoPlugin::version() const
     return 1;
 }
 
+Result KeyMintCryptoPlugin::providerCapabilities(ProviderInfo::Capabilities *capabilities)
+{
+    *capabilities = ProviderInfo::None;
+    const Result result = masterKeyResult(m_client->available(), Result::CryptoManagerNotInitializedError);
+    if (result.code() == Result::Succeeded) {
+        // The native API exposes opaque keys. It does not yet enforce a
+        // requested hardware security level or per-use authentication.
+        *capabilities = ProviderInfo::NonExportableKeys;
+    }
+    return result;
+}
+
 bool KeyMintCryptoPlugin::canStoreKeys() const
 {
-    // Opaque KeyMint blobs are stored by the encrypted Secrets database.
+    // Opaque KeyMint blobs are stored by the owning client.
     return false;
 }
 
 CryptoPlugin::EncryptionType KeyMintCryptoPlugin::encryptionType() const
 {
-    // The jp2601 FakeKeyMintDevice truthfully reports SOFTWARE.
+    // The operation extension reports the active backend security level.
+    // This generic plugin API does not advertise hardware-backed operations.
     return CryptoPlugin::SoftwareEncryption;
 }
 
-Result KeyMintCryptoPlugin::generateRandomData(quint64, const QString &, quint64,
-                                               const QVariantMap &, QByteArray *) { return notSupported(); }
-Result KeyMintCryptoPlugin::seedRandomDataGenerator(quint64, const QString &, const QByteArray &,
-                                                    double, const QVariantMap &) { return notSupported(); }
-Result KeyMintCryptoPlugin::generateInitializationVector(CryptoManager::Algorithm,
-                                                         CryptoManager::BlockMode, int,
-                                                         const QVariantMap &, QByteArray *) { return notSupported(); }
-Result KeyMintCryptoPlugin::generateKey(const Key &, const KeyPairGenerationParameters &,
-                                        const KeyDerivationParameters &, const QVariantMap &,
-                                        Key *) { return notSupported(); }
-Result KeyMintCryptoPlugin::generateAndStoreKey(const Key &, const KeyPairGenerationParameters &,
-                                                const KeyDerivationParameters &, const QVariantMap &,
-                                                Key *) { return notSupported(); }
-Result KeyMintCryptoPlugin::importKey(const QByteArray &, const QByteArray &,
-                                      const QVariantMap &, Key *) { return notSupported(); }
-Result KeyMintCryptoPlugin::importAndStoreKey(const QByteArray &, const Key &, const QByteArray &,
-                                              const QVariantMap &, Key *) { return notSupported(); }
-Result KeyMintCryptoPlugin::storedKey(const Key::Identifier &, Key::Components,
-                                      const QVariantMap &, Key *) { return notSupported(); }
-Result KeyMintCryptoPlugin::storedKeyIdentifiers(const QString &, const QVariantMap &,
-                                                 QVector<Key::Identifier> *) { return notSupported(); }
-Result KeyMintCryptoPlugin::calculateDigest(const QByteArray &, CryptoManager::SignaturePadding,
-                                            CryptoManager::DigestFunction, const QVariantMap &,
-                                            QByteArray *) { return notSupported(); }
-Result KeyMintCryptoPlugin::sign(const QByteArray &, const Key &, CryptoManager::SignaturePadding,
-                                 CryptoManager::DigestFunction, const QVariantMap &,
-                                 QByteArray *) { return notSupported(); }
-Result KeyMintCryptoPlugin::verify(const QByteArray &, const QByteArray &, const Key &,
-                                   CryptoManager::SignaturePadding, CryptoManager::DigestFunction,
-                                   const QVariantMap &, CryptoManager::VerificationStatus *) { return notSupported(); }
-Result KeyMintCryptoPlugin::encrypt(const QByteArray &, const QByteArray &, const Key &,
-                                    CryptoManager::BlockMode, CryptoManager::EncryptionPadding,
-                                    const QByteArray &, const QVariantMap &, QByteArray *,
-                                    QByteArray *) { return notSupported(); }
-Result KeyMintCryptoPlugin::decrypt(const QByteArray &, const QByteArray &, const Key &,
-                                    CryptoManager::BlockMode, CryptoManager::EncryptionPadding,
-                                    const QByteArray &, const QByteArray &, const QVariantMap &,
-                                    QByteArray *, CryptoManager::VerificationStatus *) { return notSupported(); }
-Result KeyMintCryptoPlugin::initializeCipherSession(quint64, const QByteArray &, const Key &,
-                                                    CryptoManager::Operation, CryptoManager::BlockMode,
-                                                    CryptoManager::EncryptionPadding,
-                                                    CryptoManager::SignaturePadding,
-                                                    CryptoManager::DigestFunction,
-                                                    const QVariantMap &, quint32 *) { return notSupported(); }
-Result KeyMintCryptoPlugin::updateCipherSessionAuthentication(quint64, const QByteArray &,
-                                                             const QVariantMap &, quint32) { return notSupported(); }
-Result KeyMintCryptoPlugin::updateCipherSession(quint64, const QByteArray &,
-                                                const QVariantMap &, quint32,
-                                                QByteArray *) { return notSupported(); }
-Result KeyMintCryptoPlugin::finalizeCipherSession(quint64, const QByteArray &,
-                                                  const QVariantMap &, quint32, QByteArray *,
-                                                  CryptoManager::VerificationStatus *) { return notSupported(); }
 Result KeyMintCryptoPlugin::beginCreateMasterKey(
         const QByteArray &rootKey,
         quint32 sailfishUserId,
@@ -186,58 +159,44 @@ Result KeyMintCryptoPlugin::finishOpenMasterKey(
                            Result::CryptoPluginDecryptionError);
 }
 
-// The native provider exposes master-key operations and device-lock state.
-// Other optional operation hooks are unsupported by this provider.
 Result KeyMintCryptoPlugin::keyMintOneShot(
-        quint32, const QByteArray &, qint32 *keyMintError, QByteArray *response)
+        quint32 operation,
+        const QByteArray &request,
+        qint32 *keyMintError,
+        QByteArray *response)
 {
-    if (response) {
-        response->clear();
-    }
-    if (keyMintError) {
-        *keyMintError = -100;
-    }
-    return notSupported();
+    return keyMintResult(m_client->oneShot(operation, request, response),
+                         keyMintError);
 }
 
 Result KeyMintCryptoPlugin::keyMintBegin(
-        const QByteArray &, qint32 *keyMintError,
-        quint64 *operationHandle, QByteArray *response)
+        const QByteArray &request,
+        qint32 *keyMintError,
+        quint64 *operationHandle,
+        QByteArray *response)
 {
-    if (operationHandle) {
-        *operationHandle = 0;
-    }
-    if (response) {
-        response->clear();
-    }
-    if (keyMintError) {
-        *keyMintError = -100;
-    }
-    return notSupported();
+    return keyMintResult(m_client->begin(request, operationHandle, response),
+                         keyMintError);
 }
 
 Result KeyMintCryptoPlugin::keyMintUpdate(
-        quint64, const QByteArray &, qint32 *keyMintError, QByteArray *response)
+        quint64 operationHandle,
+        const QByteArray &request,
+        qint32 *keyMintError,
+        QByteArray *response)
 {
-    if (response) {
-        response->clear();
-    }
-    if (keyMintError) {
-        *keyMintError = -100;
-    }
-    return notSupported();
+    return keyMintResult(m_client->update(operationHandle, request, response),
+                         keyMintError);
 }
 
 Result KeyMintCryptoPlugin::keyMintFinish(
-        quint64, const QByteArray &, qint32 *keyMintError, QByteArray *response)
+        quint64 operationHandle,
+        const QByteArray &request,
+        qint32 *keyMintError,
+        QByteArray *response)
 {
-    if (response) {
-        response->clear();
-    }
-    if (keyMintError) {
-        *keyMintError = -100;
-    }
-    return notSupported();
+    return keyMintResult(m_client->finish(operationHandle, request, response),
+                         keyMintError);
 }
 
 Result KeyMintCryptoPlugin::keyMintAbort(

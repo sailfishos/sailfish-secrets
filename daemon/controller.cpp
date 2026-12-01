@@ -17,6 +17,7 @@
 
 #include <QtCore/QString>
 #include <QtCore/QDir>
+#include <QtCore/QFileInfo>
 #include <QtCore/QStandardPaths>
 
 #include <QtConcurrent>
@@ -62,10 +63,16 @@ Sailfish::Secrets::Daemon::Controller::Controller(bool autotestMode, QObject *pa
     m_secrets = new Sailfish::Secrets::Daemon::ApiImpl::SecretsRequestQueue(this, autotestMode);
     m_crypto = new Sailfish::Crypto::Daemon::ApiImpl::CryptoRequestQueue(this, m_secrets, autotestMode);
 
-    if (m_autotestMode) {
-        // Existing API tests deliberately exercise the legacy password-based
-        // master-lock flow.  Production never derives the database key from
-        // an empty or user-visible PIN.
+    // The package-selected backend determines storage policy. A temporarily
+    // unavailable Gatekeeper broker must never select legacy storage.
+    const QString deviceLockService = QFileInfo(QStringLiteral(
+                "/usr/lib/systemd/system/nemo-devicelock.service")).symLinkTarget();
+    const QString backend = QFileInfo(deviceLockService).fileName();
+    const bool gatekeeper = backend == QStringLiteral("sailfish-devicelock-encgk-fpd.service")
+            || backend == QStringLiteral("jolla-devicelock-encgk.service");
+    if (m_autotestMode || !gatekeeper) {
+        // Preserve the established password-based master-lock flow on SFA
+        // and installations without Gatekeeper.
         if (m_secrets->initialize(
                     QByteArray(),
                     Sailfish::Secrets::Daemon::ApiImpl::SecretsRequestQueue::UnlockMode)) {

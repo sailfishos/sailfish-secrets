@@ -101,6 +101,7 @@ public:
     void connectToBroker();
     quint64 getState();
     quint64 registerBootstrap(quint64 challenge);
+    quint64 authenticate(quint64 challenge);
     quint64 subscribeLifecycle();
     quint64 acknowledgeLifecycle(const QByteArray &transactionId,
                                  LifecycleEvent event);

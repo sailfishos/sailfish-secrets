@@ -236,6 +236,9 @@ void Result::setErrorCode(Result::ErrorCode c)
   \value CryptoPluginIncorrectPassphrase
   \value CryptoPluginIsLockedError
 
+  \value ProviderNotFoundError No available provider satisfies the selection criteria.
+  \value AmbiguousProviderError Several available providers satisfy the selection criteria.
+
   \value NetworkError
   \value NetworkSslError
   \value HttpContinue

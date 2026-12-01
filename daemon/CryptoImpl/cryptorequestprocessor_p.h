@@ -19,6 +19,7 @@
 #include "Crypto/interactionparameters.h"
 #include "Crypto/lockcoderequest.h"
 #include "Crypto/plugininfo.h"
+#include "Crypto/providerinfo.h"
 
 #include "CryptoImpl/crypto_p.h"
 
@@ -74,6 +75,10 @@ public:
     bool lockPlugin(const QString &pluginName);
     bool unlockPlugin(const QString &pluginName, const QByteArray &lockCode);
     bool setLockCodePlugin(const QString &pluginName, const QByteArray &oldCode, const QByteArray &newCode);
+
+    Sailfish::Crypto::Result getProviderInfo(
+            pid_t callerPid, quint64 requestId,
+            QVector<Sailfish::Crypto::ProviderInfo> *providers);
 
     Sailfish::Crypto::Result getPluginInfo(
             pid_t callerPid,

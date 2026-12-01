@@ -14,6 +14,7 @@
 #include "Secrets/lockcoderequest.h"
 
 #include "Crypto/plugininfo.h"
+#include "Crypto/providerinfo.h"
 
 #include "util_p.h"
 #include "logging_p.h"
@@ -181,6 +182,60 @@ bool Daemon::ApiImpl::RequestProcessor::setLockCodePlugin(
                     newCode);
     future.waitForFinished();
     return future.result();
+}
+
+Result
+Daemon::ApiImpl::RequestProcessor::getProviderInfo(
+        pid_t callerPid, quint64 requestId, QVector<ProviderInfo> *providers)
+{
+    QVector<PluginInfo> cryptoPlugins, storagePlugins;
+    const Result result = getPluginInfo(callerPid, requestId, &cryptoPlugins, &storagePlugins);
+    if (result.code() != Result::Succeeded) return result;
+    providers->clear();
+    // Combined crypto/storage providers keep their existing discovery API.
+    for (int i = cryptoPlugins.size() - 1; i >= 0; --i) {
+        if (m_secrets->potentialCryptoStoragePlugins().contains(cryptoPlugins.at(i).name())) {
+            cryptoPlugins.remove(i);
+        }
+    }
+    if (cryptoPlugins.isEmpty()) return result;
+
+    struct Discovery {
+        int remaining;
+        QMap<QString, ProviderInfo> providers;
+    };
+    QSharedPointer<Discovery> discovery(new Discovery);
+    discovery->remaining = cryptoPlugins.size();
+    for (const PluginInfo &info : cryptoPlugins) {
+        CryptoPlugin *plugin = m_cryptoPlugins.value(info.name());
+        QFutureWatcher<ProviderInfo> *watcher = new QFutureWatcher<ProviderInfo>(this);
+        connect(watcher, &QFutureWatcher<ProviderInfo>::finished, this, [=] {
+            const ProviderInfo provider = watcher->result();
+            watcher->deleteLater();
+            discovery->providers.insert(provider.pluginInfo().name(), provider);
+            if (--discovery->remaining == 0) {
+                QVector<ProviderInfo> found;
+                for (const ProviderInfo &entry : discovery->providers) found.append(entry);
+                QVariantList out;
+                out << QVariant::fromValue(Result(Result::Succeeded)) << QVariant::fromValue(found);
+                m_requestQueue->requestFinished(requestId, out);
+            }
+        });
+        watcher->setFuture(QtConcurrent::run(
+                m_requestQueue->controller()->threadPoolForPlugin(info.name()).data(), [=] {
+            ProviderCapabilitiesExtension *extension = dynamic_cast<ProviderCapabilitiesExtension *>(plugin);
+            if (!extension) return ProviderInfo(info, false, ProviderInfo::None);
+            ProviderInfo::Capabilities capabilities = ProviderInfo::None;
+            const Result query = extension->providerCapabilities(&capabilities);
+            if (query.code() != Result::Succeeded) {
+                const PluginInfo unavailable(info.displayName(), info.name(), info.version(),
+                        info.statusFlags() & ~PluginInfo::Available);
+                return ProviderInfo(unavailable, false, ProviderInfo::None);
+            }
+            return ProviderInfo(info, true, capabilities);
+        }));
+    }
+    return Result(Result::Pending);
 }
 
 Result

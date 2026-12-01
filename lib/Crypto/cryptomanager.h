@@ -353,6 +353,7 @@ private:
     friend class GenerateInitializationVectorRequest;
     friend class LockCodeRequest;
     friend class PluginInfoRequest;
+    friend class ProviderSelectionRequest;
     friend class SeedRandomDataGeneratorRequest;
     friend class SignRequest;
     friend class StoredKeyIdentifiersRequest;

@@ -32,6 +32,8 @@ PUBLIC_HEADERS += \
     $$PWD/lockcoderequest.h \
     $$PWD/plugininfo.h \
     $$PWD/plugininforequest.h \
+    $$PWD/providerinfo.h \
+    $$PWD/providerselectionrequest.h \
     $$PWD/request.h \
     $$PWD/result.h \
     $$PWD/seedrandomdatageneratorrequest.h \
@@ -98,6 +100,8 @@ SOURCES += \
     $$PWD/lockcoderequest.cpp \
     $$PWD/plugininfo.cpp \
     $$PWD/plugininforequest.cpp \
+    $$PWD/providerinfo.cpp \
+    $$PWD/providerselectionrequest.cpp \
     $$PWD/request.cpp \
     $$PWD/result.cpp \
     $$PWD/seedrandomdatageneratorrequest.cpp \

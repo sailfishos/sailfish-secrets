@@ -180,7 +180,6 @@ Requires(post):   mapplauncherd-cgroup
 Requires:         libsailfishcrypto = %{version}-%{release}
 Requires:         qt5-plugin-sqldriver-sqlcipher
 Requires:         nemo-qml-plugin-systemsettings
-Requires:         nemo-devicelock-security-broker >= 1
 
 %description -n %{secretsdaemon}
 Provides a secrets storage and cryptographic operations system daemon service,
@@ -215,13 +214,21 @@ Requires:  polkit >= 0.105+git3
 Summary:    Sailfish OS crypto daemon plugins
 Provides: %{secretsdaemon}-cryptoplugins
 Provides: %{secretsdaemon}-cryptoplugin-ssl
-Provides: %{secretsdaemon}-cryptoplugin-keymint
 Requires:   %{secretsdaemon} = %{version}-%{release}
 Requires:   libsailfishcrypto = %{version}-%{release}
 Requires:   libsailfishcryptopluginapi = %{version}-%{release}
+Requires:   %{secretsdaemon}-cryptoplugin-keymint = %{version}-%{release}
 
 %description -n %{secretsdaemon}-cryptoplugins-default
 %{summary}.
+
+%package -n %{secretsdaemon}-cryptoplugin-keymint
+Summary:    Android KeyMint crypto plugin
+Requires:   libsailfishcrypto = %{version}-%{release}
+Requires:   libsailfishcryptopluginapi = %{version}-%{release}
+
+%description -n %{secretsdaemon}-cryptoplugin-keymint
+The Android KeyMint plugin, usable by native clients and AppSupport.
 
 %package -n %{secretsdaemon}-cryptoplugins-gnupg
 Summary:    Sailfish OS crypto daemon plugins for GnuPG
@@ -443,6 +450,8 @@ systemctl daemon-reload || :
 
 %files -n %{secretsdaemon}-cryptoplugins-default
 %{_libdir}/Sailfish/Crypto/libsailfishcrypto-openssl.so
+
+%files -n %{secretsdaemon}-cryptoplugin-keymint
 %{_libdir}/Sailfish/Crypto/libsailfishcrypto-keymint.so
 
 %files -n %{secretsdaemon}-cryptoplugins-gnupg

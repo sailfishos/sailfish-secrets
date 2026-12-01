@@ -65,6 +65,14 @@ Daemon::ApiImpl::CryptoDBusObject::CryptoDBusObject(
 }
 
 
+void Daemon::ApiImpl::CryptoDBusObject::getProviderInfo(
+        const QDBusMessage &message, Result &result, QVector<ProviderInfo> &providers)
+{
+    Q_UNUSED(providers);
+    m_requestQueue->handleRequest(GetProviderInfoRequest, QList<QVariant>(),
+                                 connection(), message, result);
+}
+
 void Daemon::ApiImpl::CryptoDBusObject::getPluginInfo(
         const QDBusMessage &message,
         Result &result,
@@ -695,6 +703,7 @@ QString Daemon::ApiImpl::CryptoRequestQueue::requestTypeToString(int type) const
 {
     switch (type) {
         case InvalidRequest:                   return QLatin1String("InvalidRequest");
+        case GetProviderInfoRequest:           return QLatin1String("GetProviderInfoRequest");
         case GetPluginInfoRequest:             return QLatin1String("GetPluginInfoRequest");
         case GenerateRandomDataRequest:        return QLatin1String("GenerateRandomDataRequest");
         case SeedRandomDataGeneratorRequest:   return QLatin1String("SeedRandomDataGeneratorRequest");
@@ -736,6 +745,17 @@ void Daemon::ApiImpl::CryptoRequestQueue::handlePendingRequest(
         bool *completed)
 {
     switch (request->type) {
+        case GetProviderInfoRequest: {
+            QVector<ProviderInfo> providers;
+            const Result result = m_requestProcessor->getProviderInfo(
+                        request->remotePid, request->requestId, &providers);
+            *completed = result.code() != Result::Pending;
+            if (*completed) {
+                request->connection.send(request->message.createReply()
+                        << QVariant::fromValue(result) << QVariant::fromValue(providers));
+            }
+            break;
+        }
         case GetPluginInfoRequest: {
             qCDebug(lcSailfishCryptoDaemon) << "Handling GetPluginInfoRequest from client:" << request->remotePid << ", request number:" << request->requestId;
             QVector<PluginInfo> cryptoPlugins;
@@ -1470,6 +1490,18 @@ void Daemon::ApiImpl::CryptoRequestQueue::handleFinishedRequest(
         bool *completed)
 {
     switch (request->type) {
+        case GetProviderInfoRequest: {
+            const Result result = request->outParams.size()
+                    ? request->outParams.takeFirst().value<Result>()
+                    : Result(Result::UnknownError, QStringLiteral("Missing provider information result"));
+            const QVector<ProviderInfo> providers = request->outParams.size()
+                    ? request->outParams.takeFirst().value<QVector<ProviderInfo> >()
+                    : QVector<ProviderInfo>();
+            request->connection.send(request->message.createReply()
+                    << QVariant::fromValue(result) << QVariant::fromValue(providers));
+            *completed = true;
+            break;
+        }
         case GetPluginInfoRequest: {
             Result result = request->outParams.size()
                     ? request->outParams.takeFirst().value<Result>()

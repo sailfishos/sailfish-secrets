@@ -84,6 +84,18 @@ CryptoManagerPrivate::getPluginInfo()
     return reply;
 }
 
+QDBusPendingReply<Result, QVector<ProviderInfo> >
+CryptoManagerPrivate::getProviderInfo()
+{
+    if (!m_interface) {
+        return QDBusPendingReply<Result, QVector<ProviderInfo> >(
+                    QDBusMessage::createError(QDBusError::Other,
+                                              QStringLiteral("Not connected to daemon")));
+    }
+
+    return m_interface->asyncCall("getProviderInfo");
+}
+
 QDBusPendingReply<Sailfish::Crypto::Result, QByteArray>
 CryptoManagerPrivate::generateRandomData(
         quint64 numberBytes,

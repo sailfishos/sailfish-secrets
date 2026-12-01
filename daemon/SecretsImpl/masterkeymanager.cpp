@@ -12,6 +12,7 @@
 #include <QtCore/QDataStream>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
+#include <QtCore/QFileInfo>
 
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
@@ -246,6 +247,18 @@ MasterKeyStore::MasterKeyStore(const QString &secretsPath, bool autotestMode)
                                      ? QStringLiteral("-generation-v1-test")
                                      : QStringLiteral("-generation-v1")))
 {
+}
+
+bool MasterKeyStore::hasKeyMintState() const
+{
+    // Include interrupted reset state, and refuse malformed entries rather
+    // than treating a damaged KeyMint store as an uninitialised legacy store.
+    const QString paths[] = { m_formatPath, m_envelopePath, m_resetPath, m_generationPath };
+    for (const QString &path : paths) {
+        const QFileInfo entry(path);
+        if (entry.exists() || entry.isSymLink()) return true;
+    }
+    return false;
 }
 
 bool MasterKeyStore::prepare(QString *errorMessage)

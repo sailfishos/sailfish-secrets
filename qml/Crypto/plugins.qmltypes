@@ -840,6 +840,14 @@ Module {
         Property { name: "storagePlugins"; type: "QVariantList"; isReadonly: true }
     }
     Component {
+        name: "Sailfish::Crypto::Plugin::ProviderSelectionRequestWrapper"
+        prototype: "Sailfish::Crypto::ProviderSelectionRequest"
+        exports: ["Sailfish.Crypto/ProviderSelectionRequest 1.0"]
+        exportMetaObjectRevisions: [0]
+        Property { name: "providers"; type: "QVariantList"; isReadonly: true }
+        Property { name: "matchingProviders"; type: "QVariantList"; isReadonly: true }
+    }
+    Component {
         name: "Sailfish::Crypto::Plugin::StoredKeyIdentifiersRequestWrapper"
         prototype: "Sailfish::Crypto::StoredKeyIdentifiersRequest"
         exports: ["Sailfish.Crypto/StoredKeyIdentifiersRequest 1.0"]
@@ -891,6 +899,65 @@ Module {
             type: "QVector<Sailfish::Crypto::PluginInfo>"
             isReadonly: true
         }
+    }
+    Component {
+        name: "Sailfish::Crypto::ProviderInfo"
+        exports: ["Sailfish.Crypto/ProviderInfo 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [0]
+        Enum {
+            name: "Capability"
+            values: {
+                "None": 0,
+                "ExportableKeys": 1,
+                "NonExportableKeys": 2,
+                "HardwareBackedKeys": 4,
+                "PerUseAuthentication": 8
+            }
+        }
+        Enum {
+            name: "Capabilities"
+            values: {
+                "None": 0,
+                "ExportableKeys": 1,
+                "NonExportableKeys": 2,
+                "HardwareBackedKeys": 4,
+                "PerUseAuthentication": 8
+            }
+        }
+        Property { name: "pluginInfo"; type: "Sailfish::Crypto::PluginInfo"; isReadonly: true }
+        Property { name: "name"; type: "string"; isReadonly: true }
+        Property { name: "displayName"; type: "string"; isReadonly: true }
+        Property { name: "capabilitiesKnown"; type: "bool"; isReadonly: true }
+        Property { name: "capabilities"; type: "Capabilities"; isReadonly: true }
+    }
+    Component {
+        name: "Sailfish::Crypto::ProviderSelectionRequest"
+        prototype: "Sailfish::Crypto::Request"
+        Enum {
+            name: "Mode"
+            values: {
+                "ListProviders": 0,
+                "SelectProvider": 1
+            }
+        }
+        Property { name: "mode"; type: "Mode" }
+        Property { name: "providerName"; type: "string" }
+        Property {
+            name: "requiredCapabilities"
+            type: "Sailfish::Crypto::ProviderInfo::Capabilities"
+        }
+        Property {
+            name: "providers"
+            type: "QVector<Sailfish::Crypto::ProviderInfo>"
+            isReadonly: true
+        }
+        Property {
+            name: "matchingProviders"
+            type: "QVector<Sailfish::Crypto::ProviderInfo>"
+            isReadonly: true
+        }
+        Property { name: "selectedProviderName"; type: "string"; isReadonly: true }
     }
     Component {
         name: "Sailfish::Crypto::Request"
@@ -965,6 +1032,8 @@ Module {
                 "CryptoPluginInvalidCipherSessionToken": 50,
                 "CryptoPluginIncorrectPassphrase": 51,
                 "CryptoPluginIsLockedError": 52,
+                "ProviderNotFoundError": 60,
+                "AmbiguousProviderError": 61,
                 "NetworkError": 98,
                 "NetworkSslError": 99,
                 "HttpContinue": 100,

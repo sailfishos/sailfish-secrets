@@ -12,6 +12,7 @@
 
 #include <Crypto/cryptoglobal.h>
 #include <Crypto/key.h>
+#include <Crypto/providerinfo.h>
 #include <Crypto/result.h>
 #include <Crypto/storedkeyrequest.h>
 #include <Crypto/keypairgenerationparameters.h>
@@ -28,6 +29,7 @@
 #include <QtCore/QLoggingCategory>
 
 #define Sailfish_Crypto_CryptoPlugin_IID "org.sailfishos.crypto.CryptoPlugin/1.0"
+#define Sailfish_Crypto_ProviderCapabilitiesExtension_IID "org.sailfishos.crypto.ProviderCapabilitiesExtension/1.0"
 #define Sailfish_Crypto_MasterKeyPluginExtension_IID "org.sailfishos.crypto.MasterKeyPluginExtension/1.0"
 #define Sailfish_Crypto_KeyMintOperationExtension_IID "org.sailfishos.crypto.KeyMintOperationExtension/1.2"
 
@@ -203,6 +205,21 @@ public:
 // Optional interfaces used by providers whose key material remains opaque to
 // sailfishsecretsd.  They are deliberately separate from CryptoPlugin so an
 // existing plugin does not gain new mandatory virtual methods.
+/* Optional extension: legacy CryptoPlugin implementations retain their ABI.
+ * Report only protection guarantees exposed by the native Crypto API, not
+ * capabilities of an underlying service which this plugin does not enforce.
+ * A failed query means the provider is currently unavailable. Unknown
+ * capabilities are represented by absence of this extension, not by guessing
+ * from a provider name or its general encryptionType().
+ */
+class SAILFISH_CRYPTO_API ProviderCapabilitiesExtension
+{
+public:
+    virtual ~ProviderCapabilitiesExtension() {}
+    virtual Sailfish::Crypto::Result providerCapabilities(
+            Sailfish::Crypto::ProviderInfo::Capabilities *capabilities) = 0;
+};
+
 class SAILFISH_CRYPTO_API MasterKeyPluginExtension
 {
 public:
@@ -275,6 +292,7 @@ public:
 
 QT_BEGIN_NAMESPACE
 Q_DECLARE_INTERFACE(Sailfish::Crypto::CryptoPlugin, Sailfish_Crypto_CryptoPlugin_IID)
+Q_DECLARE_INTERFACE(Sailfish::Crypto::ProviderCapabilitiesExtension, Sailfish_Crypto_ProviderCapabilitiesExtension_IID)
 Q_DECLARE_INTERFACE(Sailfish::Crypto::MasterKeyPluginExtension, Sailfish_Crypto_MasterKeyPluginExtension_IID)
 Q_DECLARE_INTERFACE(Sailfish::Crypto::KeyMintOperationExtension, Sailfish_Crypto_KeyMintOperationExtension_IID)
 QT_END_NAMESPACE

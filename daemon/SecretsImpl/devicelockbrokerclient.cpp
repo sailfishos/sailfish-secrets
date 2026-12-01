@@ -105,6 +105,15 @@ quint64 DeviceLockBrokerClient::registerBootstrap(quint64 challenge)
     return sendRequest(RegisterBootstrapMessage, payload);
 }
 
+quint64 DeviceLockBrokerClient::authenticate(quint64 challenge)
+{
+    QByteArray payload;
+    appendLittleEndian(&payload, challenge);
+    appendLittleEndian(&payload, quint32(Pin));
+    appendLittleEndian(&payload, quint32(SecretsBootstrapPurpose));
+    return sendRequest(AuthenticateMessage, payload);
+}
+
 quint64 DeviceLockBrokerClient::subscribeLifecycle()
 {
     return sendRequest(SubscribeLifecycleMessage, QByteArray());

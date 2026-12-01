@@ -14,6 +14,7 @@
 #include "Crypto/cryptomanager.h"
 
 #include "Crypto/plugininforequest.h"
+#include "Crypto/providerselectionrequest.h"
 #include "Crypto/seedrandomdatageneratorrequest.h"
 #include "Crypto/generaterandomdatarequest.h"
 #include "Crypto/generatekeyrequest.h"
@@ -48,6 +49,22 @@ class CryptoPlugin : public QQmlExtensionPlugin
 public:
     void initializeEngine(QQmlEngine *, const char *);
     virtual void registerTypes(const char *uri);
+};
+
+class ProviderSelectionRequestWrapper : public Sailfish::Crypto::ProviderSelectionRequest
+{
+    Q_OBJECT
+    Q_PROPERTY(QVariantList providers READ providers NOTIFY providersChanged)
+    Q_PROPERTY(QVariantList matchingProviders READ matchingProviders NOTIFY matchingProvidersChanged)
+
+public:
+    explicit ProviderSelectionRequestWrapper(QObject *parent = Q_NULLPTR);
+    QVariantList providers() const;
+    QVariantList matchingProviders() const;
+
+Q_SIGNALS:
+    void providersChanged();
+    void matchingProvidersChanged();
 };
 
 class CryptoManager : public Sailfish::Crypto::CryptoManager

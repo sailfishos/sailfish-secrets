@@ -17,15 +17,18 @@ namespace Daemon {
 namespace Plugins {
 
 class KeyMintBinderClient;
+class KeyMintNativeState;
 
 class KeyMintCryptoPlugin : public QObject,
         public virtual Sailfish::Crypto::CryptoPlugin,
+        public virtual Sailfish::Crypto::ProviderCapabilitiesExtension,
         public virtual Sailfish::Crypto::MasterKeyPluginExtension,
         public virtual Sailfish::Crypto::KeyMintOperationExtension
 {
     Q_OBJECT
     Q_PLUGIN_METADATA(IID Sailfish_Crypto_CryptoPlugin_IID)
     Q_INTERFACES(Sailfish::Crypto::CryptoPlugin
+                 Sailfish::Crypto::ProviderCapabilitiesExtension
                  Sailfish::Crypto::MasterKeyPluginExtension
                  Sailfish::Crypto::KeyMintOperationExtension)
 
@@ -36,6 +39,7 @@ public:
     QString displayName() const Q_DECL_OVERRIDE;
     QString name() const Q_DECL_OVERRIDE;
     int version() const Q_DECL_OVERRIDE;
+    Result providerCapabilities(ProviderInfo::Capabilities *) Q_DECL_OVERRIDE;
     bool canStoreKeys() const Q_DECL_OVERRIDE;
     EncryptionType encryptionType() const Q_DECL_OVERRIDE;
 
@@ -118,7 +122,9 @@ public:
             quint64, quint64, qint32 *) Q_DECL_OVERRIDE;
 
 private:
+    void expireCipherSessions();
     KeyMintBinderClient *m_client;
+    KeyMintNativeState *m_native;
 };
 
 } // namespace Plugins

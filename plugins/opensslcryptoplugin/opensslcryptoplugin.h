@@ -34,13 +34,14 @@ namespace Daemon {
 
 namespace Plugins {
 
-class OPENSSLCRYPTOPLUGIN_EXPORT OpenSslCryptoPlugin : public QObject, public virtual Sailfish::Crypto::CryptoPlugin
+class OPENSSLCRYPTOPLUGIN_EXPORT OpenSslCryptoPlugin : public QObject, public virtual Sailfish::Crypto::CryptoPlugin,
+        public virtual Sailfish::Crypto::ProviderCapabilitiesExtension
 {
     Q_OBJECT
 #ifdef SAILFISHCRYPTO_BUILD_OPENSSLCRYPTOPLUGIN
     Q_PLUGIN_METADATA(IID Sailfish_Crypto_CryptoPlugin_IID)
 #endif
-    Q_INTERFACES(Sailfish::Crypto::CryptoPlugin)
+    Q_INTERFACES(Sailfish::Crypto::CryptoPlugin Sailfish::Crypto::ProviderCapabilitiesExtension)
 
 public:
     OpenSslCryptoPlugin(QObject *parent = Q_NULLPTR);
@@ -58,6 +59,13 @@ public:
     }
     int version() const Q_DECL_OVERRIDE {
         return 1;
+    }
+
+    Sailfish::Crypto::Result providerCapabilities(
+            Sailfish::Crypto::ProviderInfo::Capabilities *capabilities) Q_DECL_OVERRIDE
+    {
+        *capabilities = Sailfish::Crypto::ProviderInfo::ExportableKeys;
+        return Sailfish::Crypto::Result(Sailfish::Crypto::Result::Succeeded);
     }
 
     bool canStoreKeys() const Q_DECL_OVERRIDE { return false; }

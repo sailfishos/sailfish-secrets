@@ -11,8 +11,13 @@ namespace Keymaster4 {
 typedef KeyMintBinderClient::CallResult Result;
 const char Service[] = "android.hardware.keymaster@4.0::IKeymasterDevice/default";
 const char Interface[] = "android.hardware.keymaster@4.0::IKeymasterDevice";
-enum Transaction { Generate = 6, Delete = 13, Begin = 16, Update = 17,
-                   Finish = 18, Abort = 19 };
+enum Transaction { AddEntropy = 5, Generate = 6, Import = 7, Export = 10,
+                   Delete = 13, Begin = 16, Update = 17, Finish = 18, Abort = 19 };
+const qint32 InvalidInputLength = -21;
+const qint32 X509KeyFormat = 0;
+const int MaximumEntropySize = 2048;
+const quint32 ApplicationIdTag = 0x90000259U;
+const quint32 ApplicationDataTag = 0x900002bcU;
 
 struct WireParameter {
     quint32 tag;
@@ -297,36 +302,112 @@ bool readParams(GBinderReader *reader, QVector<Parameter> *params)
 
 Result deleteKey(GBinderClient *client, const QByteArray &blob);
 
+Result exportPublicKey(GBinderClient *client, const QByteArray &keyBlob,
+                       const QByteArray &applicationId, const QByteArray &applicationData,
+                       QByteArray *publicKey)
+{
+    Call call(client);
+    if (!call.request) return Result(false, KmUnknownError);
+    gbinder_writer_append_int32(&call.writer, X509KeyFormat);
+    writeBytes(&call.writer, keyBlob);
+    writeBytes(&call.writer, applicationId);
+    writeBytes(&call.writer, applicationData);
+    const Result result = call.run(client, Export);
+    if (result.succeeded() && (!readBytes(&call.reader, publicKey) || publicKey->isEmpty()
+                              || !gbinder_reader_at_end(&call.reader))) {
+        return malformed("exported public key");
+    }
+    return result;
+}
+
+void writeCreationParams(GBinderWriter *writer, const QVector<Parameter> &params)
+{
+    QVector<Parameter> supported;
+    supported.reserve(params.size());
+    for (const Parameter &parameter : params) {
+        // KeyMint needs dates for its certificates. Keymaster exports the
+        // public key separately and has no certificate validity tags.
+        if (parameter.tag != TagCertificateNotBefore && parameter.tag != TagCertificateNotAfter)
+            supported.append(parameter);
+    }
+    writeParams(writer, supported);
+}
+
+Result readCreation(GBinderClient *client, GBinderReader *reader,
+                    const QVector<Parameter> &params, KeyCreation *creation)
+{
+    KeyCreation parsed;
+    if (!readBytes(reader, &parsed.key.rawBlob) || parsed.key.rawBlob.isEmpty())
+        return malformed("created key blob");
+
+    // Retire the new key if the reply or its public component cannot be read.
+    const auto fail = [&](const QString &field) {
+        deleteKey(client, parsed.key.rawBlob);
+        return Result(false, KmSecureHardwareCommunicationFailed,
+                      QStringLiteral("Malformed HIDL Keymaster response: %1").arg(field));
+    };
+    const WireCharacteristics *c = gbinder_reader_read_hidl_struct(reader, WireCharacteristics);
+    if (!c) return fail(QStringLiteral("characteristics struct"));
+    QString detail;
+    if (!readParamChild(reader, c->software, &parsed.characteristics.software, &detail))
+        return fail(QStringLiteral("software characteristics: %1").arg(detail));
+    if (!readParamChild(reader, c->hardware, &parsed.characteristics.hardware, &detail,
+                        offsetof(WireCharacteristics, hardware)))
+        return fail(QStringLiteral("hardware characteristics: %1").arg(detail));
+    if (!gbinder_reader_at_end(reader)) return fail(QStringLiteral("trailing characteristics"));
+
+    bool asymmetric = false;
+    QByteArray applicationId;
+    QByteArray applicationData;
+    for (const Parameter &parameter : params) {
+        if (parameter.tag == TagAlgorithm)
+            asymmetric = parameter.scalar == 1 || parameter.scalar == 3; // RSA or EC
+        else if (parameter.tag == ApplicationIdTag)
+            applicationId = parameter.blob;
+        else if (parameter.tag == ApplicationDataTag)
+            applicationData = parameter.blob;
+    }
+    if (asymmetric) {
+        const Result result = exportPublicKey(client, parsed.key.rawBlob, applicationId,
+                                             applicationData, &parsed.key.publicKey);
+        if (!result.succeeded()) {
+            deleteKey(client, parsed.key.rawBlob);
+            return result;
+        }
+    }
+    *creation = parsed;
+    return Result(true, KmOk);
+}
+
 Result generate(GBinderClient *client, const QVector<Parameter> &params, KeyCreation *creation)
 {
     Call call(client);
     if (!call.request) return Result(false, KmUnknownError);
-    writeParams(&call.writer, params);
-    Result result = call.run(client, Generate);
-    if (result.succeeded()) {
-        KeyCreation parsed;
-        if (!readBytes(&call.reader, &parsed.key.rawBlob) || parsed.key.rawBlob.isEmpty())
-            return malformed("generated key blob");
-        // A successful HAL generation can still yield malformed characteristics.
-        // Retire only the just-created key before returning that parsing failure.
-        const auto fail = [&](const QString &field) {
-            deleteKey(client, parsed.key.rawBlob);
-            return Result(false, KmSecureHardwareCommunicationFailed,
-                          QStringLiteral("Malformed HIDL Keymaster response: %1").arg(field));
-        };
-        const WireCharacteristics *c = gbinder_reader_read_hidl_struct(
-                    &call.reader, WireCharacteristics);
-        if (!c) return fail(QStringLiteral("characteristics struct"));
-        QString detail;
-        if (!readParamChild(&call.reader, c->software, &parsed.characteristics.software, &detail))
-            return fail(QStringLiteral("software characteristics: %1").arg(detail));
-        if (!readParamChild(&call.reader, c->hardware, &parsed.characteristics.hardware, &detail,
-                            offsetof(WireCharacteristics, hardware)))
-            return fail(QStringLiteral("hardware characteristics: %1").arg(detail));
-        if (!gbinder_reader_at_end(&call.reader)) return fail(QStringLiteral("trailing characteristics"));
-        *creation = parsed;
-    }
-    return result;
+    writeCreationParams(&call.writer, params);
+    const Result result = call.run(client, Generate);
+    return result.succeeded() ? readCreation(client, &call.reader, params, creation) : result;
+}
+
+Result importKey(GBinderClient *client, const QVector<Parameter> &params, qint32 format,
+                 const QByteArray &keyData, KeyCreation *creation)
+{
+    Call call(client);
+    if (!call.request) return Result(false, KmUnknownError);
+    writeCreationParams(&call.writer, params);
+    gbinder_writer_append_int32(&call.writer, format);
+    writeBytes(&call.writer, keyData);
+    const Result result = call.run(client, Import);
+    return result.succeeded() ? readCreation(client, &call.reader, params, creation) : result;
+}
+
+Result addEntropy(GBinderClient *client, const QByteArray &entropy)
+{
+    if (entropy.size() > MaximumEntropySize) return Result(true, InvalidInputLength);
+    Call call(client);
+    if (!call.request) return Result(false, KmUnknownError);
+    writeBytes(&call.writer, entropy);
+    const Result result = call.run(client, AddEntropy);
+    return result.succeeded() && !gbinder_reader_at_end(&call.reader) ? malformed() : result;
 }
 
 Result deleteKey(GBinderClient *client, const QByteArray &blob)
@@ -364,25 +445,40 @@ Result operate(GBinderClient *client, quint64 handle, bool finish,
                const QByteArray &signature, const HardwareAuthToken &token,
                QByteArray *output)
 {
-    Call call(client);
-    if (!call.request) return Result(false, KmUnknownError);
-    gbinder_writer_append_int64(&call.writer, static_cast<gint64>(handle));
-    writeParams(&call.writer, params);
-    writeBytes(&call.writer, input);
-    if (finish) writeBytes(&call.writer, signature);
-    writeToken(&call.writer, token);
-    writeEmptyVerification(&call.writer);
-    Result result = call.run(client, finish ? Finish : Update);
-    if (result.succeeded()) {
-        guint32 consumed = 0;
+    QByteArray combined;
+    int offset = 0;
+    const QVector<Parameter> emptyParams;
+    do {
+        Call call(client);
+        if (!call.request) return Result(false, KmUnknownError);
+        gbinder_writer_append_int64(&call.writer, static_cast<gint64>(handle));
+        // The HAL applies operation parameters on the first update only.
+        // Repeating AAD after any input has been consumed would be invalid.
+        writeParams(&call.writer, offset ? emptyParams : params);
+        const int remaining = input.size() - offset;
+        const QByteArray part = QByteArray::fromRawData(input.constData() + offset, remaining);
+        writeBytes(&call.writer, part);
+        if (finish) writeBytes(&call.writer, signature);
+        writeToken(&call.writer, token);
+        writeEmptyVerification(&call.writer);
+        const Result result = call.run(client, finish ? Finish : Update);
+        if (!result.succeeded()) return result;
+
+        guint32 consumed = remaining;
         QVector<Parameter> outputParams;
+        QByteArray generated;
         if ((!finish && (!gbinder_reader_read_uint32(&call.reader, &consumed)
-                         || consumed != static_cast<guint32>(input.size())))
+                         || consumed > quint32(remaining) || (!consumed && remaining)))
                 || !readParams(&call.reader, &outputParams)
-                || !readBytes(&call.reader, output)
+                || !readBytes(&call.reader, &generated)
+                || generated.size() > int(MaximumBlobSize) - combined.size()
                 || !gbinder_reader_at_end(&call.reader)) return malformed();
-    }
-    return result;
+
+        combined.append(generated);
+        offset += consumed;
+    } while (offset < input.size());
+    *output = combined;
+    return Result(true, KmOk);
 }
 
 Result abort(GBinderClient *client, quint64 handle)

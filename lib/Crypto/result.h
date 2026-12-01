@@ -77,6 +77,9 @@ public:
         CryptoPluginIncorrectPassphrase,
         CryptoPluginIsLockedError,
 
+        ProviderNotFoundError = 60,
+        AmbiguousProviderError = 61,
+
         NetworkError = 98,
         NetworkSslError = 99,
         HttpContinue = 100,

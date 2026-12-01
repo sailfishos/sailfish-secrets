@@ -18,6 +18,7 @@
 #include "Secrets/secretsdaemonconnection_p.h"
 #include "Secrets/serialization_p.h"
 #include "dataprotector_p.h"
+#include "masterkeymanager_p.h"
 
 #include "Crypto/cryptomanager.h"
 #include "Crypto/keypairgenerationparameters.h"
@@ -759,6 +760,12 @@ bool Daemon::ApiImpl::SecretsRequestQueue::initialize(
     if (mode == SecretsRequestQueue::LockMode) {
         lockMasterKey();
         return true;
+    }
+
+    if (MasterKeyStore(secretsDirPath, m_autotestMode).hasKeyMintState()) {
+        qCWarning(lcSailfishSecretsDaemon)
+                << "Refusing password-based initialization of a KeyMint Secrets store";
+        return false;
     }
 
     QByteArray bkdbKey, deviceLockKey, testCipherText;

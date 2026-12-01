@@ -66,6 +66,7 @@ public:
 
     explicit MasterKeyStore(const QString &secretsPath, bool autotestMode = false);
 
+    bool hasKeyMintState() const;
     bool prepare(QString *errorMessage);
     bool load(MasterKeyEnvelope *envelope, QString *errorMessage) const;
     bool store(const MasterKeyEnvelope &envelope, QString *errorMessage);
