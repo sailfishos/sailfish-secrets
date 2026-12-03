@@ -1,0 +1,7 @@
+<RCC>
+    <qresource prefix="/">
+        <file>data/a.asc</file>
+        <file>data/b.asc</file>
+        <file>data/cd.asc</file>
+    </qresource>
+</RCC>

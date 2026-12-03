@@ -189,7 +189,14 @@ If you wish to build the GnuPG plugins, you will need to install libgpg-error, g
    devel-su -p /opt/tests/Sailfish/Crypto/tst_cryptorequests
    ```
 
-6. Run the manual system tests
+6. Run the GnuPG key storage autotest. It starts its own daemon in test
+   mode, in a temporary home and on the bus of dbus-run-session.
+
+   ```bash
+   dbus-run-session /opt/tests/Sailfish/Crypto/tst_gnupgstore
+   ```
+
+7. Run the manual system tests
 
    ```bash
    devel-su -p /opt/tests/Sailfish/Crypto/matrix/run-matrix-tests.sh
