@@ -180,6 +180,15 @@ void MasterKeyController::retryBrokerConnection()
 void MasterKeyController::brokerStateChanged(
         const DeviceLockBrokerClient::State &state)
 {
+    const quint32 lockFlags = DeviceLockBrokerClient::DeviceLocked
+            | DeviceLockBrokerClient::PinRequired;
+    const bool lockAsserted = m_haveState
+            && (state.flags & ~m_state.flags & lockFlags);
+    if (lockAsserted) {
+        // HIDL deviceLocked aborts pending hardware operations. Cancel their
+        // broker challenges too, then create a fresh operation below.
+        abortPendingOperation();
+    }
     bool identityChanged = false;
     QString keyMintLockError;
     const bool keyMintLockUpdated = m_keyMintDeviceLock.stateChanged(
@@ -231,7 +240,15 @@ void MasterKeyController::processState()
         qCWarning(lcSailfishSecretsDaemon) << resetError;
         return;
     }
-    if (resetStage != MasterKeyStore::NoReset
+    if (resetStage == MasterKeyStore::LifecycleAcknowledged
+            && resetReason == MasterKeyStore::IdentityInvalidationReset) {
+        // A usable Gatekeeper identity is available again. Identity invalidation
+        // has no Removed event to complete its transaction.
+        if (!m_store.finishReset(&resetError)) {
+            qCWarning(lcSailfishSecretsDaemon) << resetError;
+            return;
+        }
+    } else if (resetStage != MasterKeyStore::NoReset
             && resetReason != MasterKeyStore::AlphaMigrationReset) {
         return;
     }
