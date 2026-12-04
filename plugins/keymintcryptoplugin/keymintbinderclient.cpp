@@ -1293,7 +1293,7 @@ public:
             return ready;
         }
         if (hidl) {
-            return CallResult(true, KmUnimplemented);
+            return Keymaster4::getHardwareInfo(client, securityLevel);
         }
         GBinderLocalRequest *request = gbinder_client_new_request(client);
         if (!request) {
@@ -1495,7 +1495,10 @@ public:
         if (!ready.succeeded()) {
             return ready;
         }
-        if (hidl) { return CallResult(true, KmUnimplemented); }
+        if (hidl) {
+            return Keymaster4::importWrappedKey(client, wrappedKey, wrappingKey, maskingKey,
+                                                parameters, passwordSid, biometricSid, creation);
+        }
         GBinderLocalRequest *request = gbinder_client_new_request(client);
         if (!request) {
             return CallResult(false, KmUnknownError,
@@ -1592,7 +1595,7 @@ public:
         if (!ready.succeeded()) {
             return ready;
         }
-        if (hidl) { return CallResult(true, KmUnimplemented); }
+        if (hidl) { return Keymaster4::upgradeKey(client, rawKeyBlob, parameters, upgradedBlob); }
         GBinderLocalRequest *request = gbinder_client_new_request(client);
         if (!request) {
             return CallResult(false, KmUnknownError,
@@ -1627,7 +1630,10 @@ public:
         if (!ready.succeeded()) {
             return ready;
         }
-        if (hidl) { return CallResult(true, KmUnimplemented); }
+        if (hidl) {
+            return Keymaster4::keyCharacteristics(client, rawKeyBlob, applicationId,
+                                                  applicationData, characteristics);
+        }
         GBinderLocalRequest *request = gbinder_client_new_request(client);
         if (!request) {
             return CallResult(false, KmUnknownError,

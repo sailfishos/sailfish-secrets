@@ -11,8 +11,10 @@ namespace Keymaster4 {
 typedef KeyMintBinderClient::CallResult Result;
 const char Service[] = "android.hardware.keymaster@4.0::IKeymasterDevice/default";
 const char Interface[] = "android.hardware.keymaster@4.0::IKeymasterDevice";
-enum Transaction { AddEntropy = 5, Generate = 6, Import = 7, Export = 10,
-                   Delete = 13, Begin = 16, Update = 17, Finish = 18, Abort = 19 };
+enum Transaction { GetHardwareInfo = 1, AddEntropy = 5, Generate = 6, Import = 7,
+                   ImportWrapped = 8, GetCharacteristics = 9, Export = 10,
+                   Upgrade = 12, Delete = 13, Begin = 16, Update = 17, Finish = 18,
+                   Abort = 19 };
 const qint32 InvalidInputLength = -21;
 const qint32 X509KeyFormat = 0;
 const int MaximumEntropySize = 2048;
@@ -92,6 +94,31 @@ public:
 private:
     Q_DISABLE_COPY(Call)
 };
+
+Result getHardwareInfo(GBinderClient *client, qint32 *securityLevel)
+{
+    Call call(client);
+    if (!call.request) return Result(false, KmUnknownError);
+    int status = 0;
+    call.reply = gbinder_client_transact_sync_reply(client, GetHardwareInfo,
+                                                   call.request, &status);
+    if (!call.reply || status) return Result(false, KmSecureHardwareCommunicationFailed,
+            QStringLiteral("HIDL Keymaster hardware-info transaction failed (%1)").arg(status));
+    gbinder_remote_reply_init_reader(call.reply, &call.reader);
+    gint32 transport = 0, level = -1;
+    // Unlike the key operations, getHardwareInfo has no Keymaster error field.
+    if (!gbinder_reader_read_int32(&call.reader, &transport) || transport
+            || !gbinder_reader_read_int32(&call.reader, &level)
+            || !gbinder_reader_skip_hidl_string(&call.reader)
+            || !gbinder_reader_skip_hidl_string(&call.reader)
+            || !gbinder_reader_at_end(&call.reader)) return malformed("hardware info");
+    if (serializeCapabilitiesResponse(level).isEmpty()) {
+        return Result(false, KmHardwareTypeUnavailable,
+                      QStringLiteral("Unsupported Keymaster security level %1").arg(level));
+    }
+    *securityLevel = level;
+    return Result(true, KmOk);
+}
 
 void setBlob(GBinderWriter *writer, GBinderHidlVec *vec, const QByteArray &bytes)
 {
@@ -359,10 +386,18 @@ Result readCreation(GBinderClient *client, GBinderReader *reader,
     bool asymmetric = false;
     QByteArray applicationId;
     QByteArray applicationData;
+    const auto inspectAlgorithm = [&asymmetric](const QVector<Parameter> &parameters) {
+        for (const Parameter &parameter : parameters) {
+            if (parameter.tag == TagAlgorithm
+                    && (parameter.scalar == 1 || parameter.scalar == 3)) {
+                asymmetric = true;
+            }
+        }
+    };
+    inspectAlgorithm(parsed.characteristics.hardware);
+    inspectAlgorithm(parsed.characteristics.software);
     for (const Parameter &parameter : params) {
-        if (parameter.tag == TagAlgorithm)
-            asymmetric = parameter.scalar == 1 || parameter.scalar == 3; // RSA or EC
-        else if (parameter.tag == ApplicationIdTag)
+        if (parameter.tag == ApplicationIdTag)
             applicationId = parameter.blob;
         else if (parameter.tag == ApplicationDataTag)
             applicationData = parameter.blob;
@@ -398,6 +433,69 @@ Result importKey(GBinderClient *client, const QVector<Parameter> &params, qint32
     writeBytes(&call.writer, keyData);
     const Result result = call.run(client, Import);
     return result.succeeded() ? readCreation(client, &call.reader, params, creation) : result;
+}
+
+Result importWrappedKey(GBinderClient *client, const QByteArray &wrappedKey,
+                        const QByteArray &wrappingKey, const QByteArray &maskingKey,
+                        const QVector<Parameter> &params, quint64 passwordSid,
+                        quint64 biometricSid, KeyCreation *creation)
+{
+    Call call(client);
+    if (!call.request) return Result(false, KmUnknownError);
+    writeBytes(&call.writer, wrappedKey);
+    writeBytes(&call.writer, wrappingKey);
+    writeBytes(&call.writer, maskingKey);
+    writeParams(&call.writer, params);
+    gbinder_writer_append_int64(&call.writer, passwordSid);
+    gbinder_writer_append_int64(&call.writer, biometricSid);
+    const Result result = call.run(client, ImportWrapped);
+    return result.succeeded() ? readCreation(client, &call.reader, params, creation) : result;
+}
+
+Result upgradeKey(GBinderClient *client, const QByteArray &keyBlob,
+                  const QVector<Parameter> &params, QByteArray *upgradedBlob)
+{
+    Call call(client);
+    if (!call.request) return Result(false, KmUnknownError);
+    writeBytes(&call.writer, keyBlob);
+    writeParams(&call.writer, params);
+    const Result result = call.run(client, Upgrade);
+    if (result.succeeded()
+            && (!readBytes(&call.reader, upgradedBlob)
+                || !gbinder_reader_at_end(&call.reader))) {
+        return malformed("upgraded key blob");
+    }
+    // Keymaster 4 returns an empty blob when the key is already up to date.
+    if (result.succeeded() && upgradedBlob->isEmpty()) {
+        *upgradedBlob = keyBlob;
+    }
+    return result;
+}
+
+Result keyCharacteristics(GBinderClient *client, const QByteArray &keyBlob,
+                          const QByteArray &applicationId, const QByteArray &applicationData,
+                          Characteristics *characteristics)
+{
+    Call call(client);
+    if (!call.request) return Result(false, KmUnknownError);
+    writeBytes(&call.writer, keyBlob);
+    writeBytes(&call.writer, applicationId);
+    writeBytes(&call.writer, applicationData);
+    const Result result = call.run(client, GetCharacteristics);
+    if (!result.succeeded()) return result;
+    const WireCharacteristics *wire =
+            gbinder_reader_read_hidl_struct(&call.reader, WireCharacteristics);
+    if (!wire || !characteristics) return malformed("key characteristics");
+    Characteristics parsed;
+    QString detail;
+    if (!readParamChild(&call.reader, wire->software, &parsed.software, &detail)
+            || !readParamChild(&call.reader, wire->hardware, &parsed.hardware, &detail,
+                               offsetof(WireCharacteristics, hardware))
+            || !gbinder_reader_at_end(&call.reader)) {
+        return malformed("key characteristics");
+    }
+    *characteristics = parsed;
+    return Result(true, KmOk);
 }
 
 Result addEntropy(GBinderClient *client, const QByteArray &entropy)
