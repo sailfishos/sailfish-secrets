@@ -13,6 +13,8 @@
 #include "SecretsImpl/secrets_p.h"
 #include "SecretsImpl/metadatadb_p.h"
 #include "SecretsImpl/masterkeycontroller_p.h"
+#include "SecretsImpl/webauthnserver_p.h"
+#include "Crypto/Plugins/extensionplugins.h"
 #include "SecretsImpl/pluginfunctionwrappers_p.h"
 
 #include <QtCore/QString>
@@ -52,6 +54,7 @@ Sailfish::Secrets::Daemon::Controller::Controller(bool autotestMode, QObject *pa
     , m_secrets(Q_NULLPTR)
     , m_crypto(Q_NULLPTR)
     , m_masterKeys(Q_NULLPTR)
+    , m_webauthn(Q_NULLPTR)
     , m_autotestMode(autotestMode)
     , m_isValid(false)
 {
@@ -122,11 +125,26 @@ Sailfish::Secrets::Daemon::Controller::Controller(bool autotestMode, QObject *pa
     connect(m_dbusServer, &QDBusServer::newConnection,
             this, &Sailfish::Secrets::Daemon::Controller::handleClientConnection);
 
+    if (gatekeeper && !m_autotestMode && m_masterKeys) {
+        QObject *provider = dynamic_cast<QObject *>(m_crypto->plugins().value(
+                    QStringLiteral("org.sailfishos.crypto.plugin.crypto.keymint")));
+        auto *keyMint = qobject_cast<Sailfish::Crypto::KeyMintOperationExtension *>(provider);
+        if (keyMint) {
+            m_webauthn = new Sailfish::Secrets::Daemon::ApiImpl::WebAuthnServer(keyMint, this);
+            if (!m_webauthn->start()) {
+                delete m_webauthn;
+                m_webauthn = Q_NULLPTR;
+            }
+        }
+    }
+
     m_isValid = true;
 }
 
 Sailfish::Secrets::Daemon::Controller::~Controller()
 {
+    delete m_webauthn;
+    m_webauthn = Q_NULLPTR;
     // The master-key controller owns session state backed by both request
     // queues.  Destroy it before QObject tears down the queues in child
     // insertion order.

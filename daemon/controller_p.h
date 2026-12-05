@@ -53,6 +53,7 @@ class DiscoveryObject;
 namespace ApiImpl {
     class SecretsRequestQueue;
     class MasterKeyController;
+    class WebAuthnServer;
 }
 
 class Controller : public QObject
@@ -84,6 +85,7 @@ private:
     Sailfish::Secrets::Daemon::ApiImpl::SecretsRequestQueue *m_secrets;
     Sailfish::Crypto::Daemon::ApiImpl::CryptoRequestQueue *m_crypto;
     Sailfish::Secrets::Daemon::ApiImpl::MasterKeyController *m_masterKeys;
+    Sailfish::Secrets::Daemon::ApiImpl::WebAuthnServer *m_webauthn;
     bool m_autotestMode;
     bool m_isValid;
 };
