@@ -148,6 +148,14 @@ public:
     Sailfish::Secrets::Result accessSecret(const QString &secretName, const QByteArray &key, QByteArray *secret, Sailfish::Secrets::Secret::FilterData *filterData);
 
 protected:
+    // Reads the collections and secrets of the plugin and brings the metadata
+    // database in line with them. Reads the secrets of every collection when
+    // collectionsToRead is null; otherwise those of the collections the
+    // metadata lacks and of collectionsToRead. Returns false, without changing
+    // the metadata, if the plugin could not be read; sets complete to false if
+    // not everything could be synchronized.
+    bool synchronizeMetadata(const QStringList *collectionsToRead, bool *complete);
+
     Sailfish::Secrets::EncryptedStoragePlugin *m_encryptedStoragePlugin;
 };
 

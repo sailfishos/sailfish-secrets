@@ -546,56 +546,88 @@ bool EncryptedStoragePluginWrapper::initialize(const QByteArray &masterLockKey)
     // step two: read current data from the plugin.
     // we can only do this if it is not locked.
     if (!m_encryptedStoragePlugin->isLocked()) {
-        QStringList cnames, lockedCollections;
-        QMap<QString, bool> cnamesMap;
-        Result result = collectionNames(&cnamesMap);
-        cnames = cnamesMap.keys();
+        bool complete = false;
+        if (!synchronizeMetadata(nullptr, &complete)) {
+            return false;
+        }
+        m_initialized = complete;
+    }
+
+    return true;
+}
+
+bool EncryptedStoragePluginWrapper::synchronizeMetadata(
+        const QStringList *collectionsToRead,
+        bool *complete)
+{
+    QStringList cnames, lockedCollections, unreadCollections;
+    QMap<QString, bool> cnamesMap;
+    Result result = collectionNames(&cnamesMap);
+    cnames = cnamesMap.keys();
+    if (result.code() != Result::Succeeded) {
+        qCWarning(lcSailfishSecretsDaemon) << "cannot get collection names:"
+                                           << result.errorMessage()
+                                           << "(" << result.code() << ")";
+        return false;
+    }
+
+    QStringList knownCollections;
+    if (collectionsToRead) {
+        result = m_metadataDb.collectionNames(&knownCollections);
         if (result.code() != Result::Succeeded) {
-            qCWarning(lcSailfishSecretsDaemon) << "cannot get collection names:"
+            qCWarning(lcSailfishSecretsDaemon) << "cannot get collection names from metadata:"
                                                << result.errorMessage()
                                                << "(" << result.code() << ")";
             return false;
         }
+    }
 
-        QVector<Secret::Identifier> identifiers;
-        for (const QString &cname : cnames) {
-            bool locked = false;
-            result = m_encryptedStoragePlugin->isCollectionLocked(cname, &locked);
-            if (locked || result.code() != Result::Succeeded) {
-                lockedCollections.append(cname);
-            } else {
-                QStringList snames;
-                result = secretNames(cname, &snames);
-                if (result.code() != Result::Succeeded) {
-                    qCWarning(lcSailfishSecretsDaemon) << "cannot get secret names for"
-                                                       << cname << ":"
-                                                       << result.errorMessage()
-                                                       << "(" << result.code() << ")";
-                    return false;
-                }
-                for (const QString &sname : snames) {
-                    identifiers.append(Secret::Identifier(sname, cname, m_encryptedStoragePlugin->name()));
-                }
+    QVector<Secret::Identifier> identifiers;
+    for (const QString &cname : cnames) {
+        if (collectionsToRead && knownCollections.contains(cname)
+                && !collectionsToRead->contains(cname)) {
+            // not read: its secret metadata is left as it is.
+            unreadCollections.append(cname);
+            continue;
+        }
+        bool locked = false;
+        result = m_encryptedStoragePlugin->isCollectionLocked(cname, &locked);
+        if (locked || result.code() != Result::Succeeded) {
+            lockedCollections.append(cname);
+            unreadCollections.append(cname);
+        } else {
+            QStringList snames;
+            result = secretNames(cname, &snames);
+            if (result.code() != Result::Succeeded) {
+                qCWarning(lcSailfishSecretsDaemon) << "cannot get secret names for"
+                                                   << cname << ":"
+                                                   << result.errorMessage()
+                                                   << "(" << result.code() << ")";
+                return false;
+            }
+            for (const QString &sname : snames) {
+                identifiers.append(Secret::Identifier(sname, cname, m_encryptedStoragePlugin->name()));
             }
         }
-
-        // step three: initialize the metadata db based on plugin data.
-        // this ensures our data is in sync.
-        if (!m_metadataDb.beginTransaction()) {
-            qCWarning(lcSailfishSecretsDaemon) << "cannot initiate transaction:"
-                                               << m_metadataDb.errorMessage();
-            return false;
-        }
-
-        bool initCollections = m_metadataDb.initializeCollectionsFromPluginData(cnames);
-        bool initSecrets = m_metadataDb.initializeSecretsFromPluginData(identifiers, lockedCollections);
-
-        if (!m_metadataDb.commitTransaction()) {
-            qCWarning(lcSailfishSecretsDaemon) << "cannot commit changes:"
-                                               << m_metadataDb.errorMessage();
-        }
-        m_initialized = initCollections && initSecrets && lockedCollections.isEmpty();
     }
+
+    // step three: initialize the metadata db based on plugin data.
+    // this ensures our data is in sync.
+    if (!m_metadataDb.beginTransaction()) {
+        qCWarning(lcSailfishSecretsDaemon) << "cannot initiate transaction:"
+                                           << m_metadataDb.errorMessage();
+        return false;
+    }
+
+    bool initCollections = m_metadataDb.initializeCollectionsFromPluginData(cnames);
+    // the secrets of unread collections are unknown: they are kept.
+    bool initSecrets = m_metadataDb.initializeSecretsFromPluginData(identifiers, unreadCollections);
+
+    if (!m_metadataDb.commitTransaction()) {
+        qCWarning(lcSailfishSecretsDaemon) << "cannot commit changes:"
+                                           << m_metadataDb.errorMessage();
+    }
+    *complete = initCollections && initSecrets && lockedCollections.isEmpty();
 
     return true;
 }
