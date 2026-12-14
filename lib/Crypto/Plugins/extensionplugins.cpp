@@ -247,7 +247,8 @@ CryptoPlugin::~CryptoPlugin()
   public key data, but not private or secret key data.  It should include the
   filter data which was specified in the \a keyTemplate, and it should have
   its algorithm and size set appropriately.  Its identifier should be set to
-  that of the \a keyTemplate.
+  that of the \a keyTemplate, unless the plugin stores the key under an
+  identifier of its own: that identifier is then the one clients use.
 
   The key template will contain an identifier which specifies the name of the
   collection into which the generated key should be stored, and also the name
@@ -314,7 +315,9 @@ CryptoPlugin::~CryptoPlugin()
          specified and usable key, which is stored to the key storage managed
          by the plugin, and a reference to that key is written to the
          out-parameter \a keyMetadata. The identification of the newly imported
-         key is defined in \a keyTemplate.
+         key is defined in \a keyTemplate, unless the plugin stores the key
+         under an identifier of its own: that identifier is then the one
+         clients use.
 
   If the plugin itself is locked, this function should return a
   Sailfish::Crypto::Result with the result code set to

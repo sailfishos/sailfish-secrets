@@ -8,4 +8,5 @@ SUBDIRS += \
     $$PWD/testopensslcryptoplugin \
     $$PWD/testexampleusbtokenplugin \
     $$PWD/testgnupgplugin \
+    $$PWD/testgnupgstore \
     $$PWD/testopenpgpplugin

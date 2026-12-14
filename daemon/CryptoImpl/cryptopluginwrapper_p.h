@@ -75,6 +75,9 @@ private:
             const Sailfish::Secrets::Daemon::ApiImpl::SecretMetadata &metadata,
             const QByteArray &collectionUnlockKey,
             bool *wasLocked);
+    void synchronizeStoredKey(
+            const Sailfish::Secrets::Daemon::ApiImpl::SecretMetadata &metadata,
+            const Sailfish::Crypto::Key &keyReference);
 };
 
 } // ApiImpl

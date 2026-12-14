@@ -381,6 +381,7 @@ systemctl daemon-reload || :
 /opt/tests/Sailfish/Crypto/tst_qml_rsaencryptdecrypt
 /opt/tests/Sailfish/Crypto/tst_qml_rsaencryptdecrypt.qml
 /opt/tests/Sailfish/Crypto/tst_gnupgplugin
+/opt/tests/Sailfish/Crypto/tst_gnupgstore
 /opt/tests/Sailfish/Crypto/matrix/run-matrix-tests.sh
 /opt/tests/Sailfish/Crypto/matrix/0*sh
 %{_libdir}/Sailfish/Crypto/libsailfishcrypto-testopenssl.so
