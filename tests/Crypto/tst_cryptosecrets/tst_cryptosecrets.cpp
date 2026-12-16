@@ -45,6 +45,7 @@ private slots:
     void secretsStoredKey();
     void cryptoStoredKey_data();
     void cryptoStoredKey();
+    void secretRequestFromPlugin();
 };
 
 void tst_cryptosecrets::getPluginInfo_data()
@@ -705,6 +706,47 @@ void tst_cryptosecrets::cryptoStoredKey()
             Sailfish::Secrets::SecretManager::PreventInteraction);
     WAIT_FOR_DBUS_REPLY_FAILED(secretReply);
     QCOMPARE(secretReply.argumentAt<0>().errorCode(), Sailfish::Secrets::Result::InvalidSecretError);
+}
+
+void tst_cryptosecrets::secretRequestFromPlugin()
+{
+    // A crypto storage plugin must be able to read a secret stored in another
+    // plugin during an operation.
+    const Sailfish::Secrets::Secret::Identifier identifier(
+                QStringLiteral("secret"),
+                QStringLiteral("tstcryptosecretssrfp"),
+                DEFAULT_TEST_CRYPTO_STORAGE_PLUGIN_NAME);
+    const QByteArray data("data of the secret");
+
+    QDBusPendingReply<Sailfish::Secrets::Result> reply = m_smp.createCollection(
+                identifier.collectionName(),
+                identifier.storagePluginName(),
+                identifier.storagePluginName(),
+                Sailfish::Secrets::SecretManager::DeviceLockKeepUnlocked,
+                Sailfish::Secrets::SecretManager::NoAccessControlMode);
+    WAIT_FOR_DBUS_REPLY_SUCCEEDED(reply);
+    m_populatedCollections.append({ identifier.collectionName(), identifier.storagePluginName(), Sailfish::Secrets::SecretManager::PreventInteraction});
+
+    Sailfish::Secrets::Secret secret(identifier);
+    secret.setData(data);
+    reply = m_smp.setSecret(
+                secret,
+                Sailfish::Secrets::InteractionParameters(),
+                Sailfish::Secrets::SecretManager::PreventInteraction);
+    WAIT_FOR_DBUS_REPLY_SUCCEEDED(reply);
+
+    QVariantMap customParameters;
+    customParameters.insert(QStringLiteral("secretName"), identifier.name());
+    customParameters.insert(QStringLiteral("collectionName"), identifier.collectionName());
+    customParameters.insert(QStringLiteral("storagePluginName"), identifier.storagePluginName());
+    QDBusPendingReply<Result, QByteArray> digestReply = m_cmp.calculateDigest(
+                QByteArray("unused"),
+                CryptoManager::SignaturePaddingNone,
+                CryptoManager::DigestSha256,
+                customParameters,
+                TEST_USB_TOKEN_PLUGIN_NAME);
+    WAIT_FOR_DBUS_REPLY_SUCCEEDED(digestReply);
+    QCOMPARE(digestReply.argumentAt<1>(), QCryptographicHash::hash(data, QCryptographicHash::Sha256));
 }
 
 #include "tst_cryptosecrets.moc"

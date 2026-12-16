@@ -10,6 +10,11 @@
 #include "Crypto/key.h"
 #include "Crypto/result.h"
 
+#ifdef SAILFISHSECRETS_TESTPLUGIN
+#include "Secrets/secretmanager.h"
+#include "Secrets/storedsecretrequest.h"
+#endif
+
 #include <QtCore/QByteArray>
 #include <QtCore/QMap>
 #include <QtCore/QVector>
@@ -217,6 +222,28 @@ ExampleUsbTokenPlugin::calculateDigest(
         const QVariantMap &customParameters,
         QByteArray *digest)
 {
+#ifdef SAILFISHSECRETS_TESTPLUGIN
+    // Digest a stored secret instead of the data, to test that an operation
+    // can wait for a request to the daemon which runs it.
+    if (customParameters.contains(QLatin1String("secretName"))) {
+        Sailfish::Secrets::SecretManager manager;
+        Sailfish::Secrets::StoredSecretRequest request;
+        request.setManager(&manager);
+        request.setUserInteractionMode(Sailfish::Secrets::SecretManager::PreventInteraction);
+        request.setIdentifier(Sailfish::Secrets::Secret::Identifier(
+                customParameters.value(QLatin1String("secretName")).toString(),
+                customParameters.value(QLatin1String("collectionName")).toString(),
+                customParameters.value(QLatin1String("storagePluginName")).toString()));
+        request.startRequest();
+        request.waitForFinished();
+        if (request.result().code() != Sailfish::Secrets::Result::Succeeded) {
+            return Sailfish::Crypto::Result(Sailfish::Crypto::Result::CryptoPluginDigestError,
+                                            request.result().errorMessage());
+        }
+        return m_usbInterface.calculateDigest(
+                    request.secret().data(), padding, digestFunction, QVariantMap(), digest);
+    }
+#endif
     return m_usbInterface.calculateDigest(
                 data,
                 padding,
