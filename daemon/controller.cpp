@@ -122,7 +122,7 @@ Sailfish::Secrets::Daemon::Controller::crypto() const
 QWeakPointer<QThreadPool> Sailfish::Secrets::Daemon::Controller::threadPoolForPlugin(const QString &pluginName) const
 {
     if (m_secrets->potentialCryptoStoragePlugins().contains(pluginName)) {
-        return m_secrets->secretsThreadPool();
+        return m_secrets->cryptoStorageThreadPool(pluginName);
     } else if (m_crypto->plugins().contains(pluginName)) {
         return m_crypto->cryptoThreadPool();
     } else {

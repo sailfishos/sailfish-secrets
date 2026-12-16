@@ -435,6 +435,7 @@ public:
 
     Sailfish::Secrets::Daemon::Controller *controller() const;
     QWeakPointer<QThreadPool> secretsThreadPool();
+    QWeakPointer<QThreadPool> cryptoStorageThreadPool(const QString &pluginName) const;
     bool initialize(const QByteArray &lockCode, InitializationMode mode);
     bool initializePlugins();
 
@@ -452,6 +453,7 @@ public: // helpers for crypto API: secretscryptohelpers.cpp
 
 private:
     QSharedPointer<QThreadPool> m_secretsThreadPool;
+    QMap<QString, QSharedPointer<QThreadPool> > m_cryptoStorageThreadPools;
     Sailfish::Secrets::Daemon::ApiImpl::ApplicationPermissions *m_appPermissions;
     Sailfish::Secrets::Daemon::ApiImpl::RequestProcessor *m_requestProcessor;
     Sailfish::Secrets::Daemon::Controller *m_controller;
