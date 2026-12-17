@@ -488,10 +488,28 @@ void MasterKeyController::offerRecoveryNotification()
                 //: Notification body inviting the user to unlock protected app data
                 //% "Tap to unlock with your device security code."
                 qtTrId("sailfish_secrets-no-recovery_body"));
+    // Match the priority and feedback of the device lock expiry warning.
+    m_recoveryNotification->setUrgency(Notification::Critical);
+    m_recoveryNotification->setHintValue(QStringLiteral("x-nemo-priority"), 125);
+    m_recoveryNotification->setHintValue(QStringLiteral("x-nemo-feedback"),
+                                         QStringLiteral("general_warning"));
+    m_recoveryNotification->setHintValue(QStringLiteral("x-nemo-user-removable"), false);
     m_recoveryNotification->setResident(true);
     m_recoveryNotification->setExpireTimeout(0);
-    m_recoveryNotification->setRemoteAction(
-                Notification::remoteAction(QStringLiteral("default"), QString()));
+    m_recoveryNotification->setRemoteActions(QVariantList()
+                << Notification::remoteAction(QStringLiteral("default"), QString())
+                << Notification::remoteAction(QStringLiteral("dismiss"),
+                    //: Dismiss the warning without unlocking protected app data
+                    //% "Dismiss"
+                    qtTrId("sailfish_secrets-bt-dismiss_recovery")));
+    Notification *notification = m_recoveryNotification;
+    connect(notification, &Notification::actionInvoked, notification,
+            [notification](const QString &action) {
+        if (action == QStringLiteral("dismiss")) {
+            // Keep the object so passive recovery won't post the warning again.
+            notification->close();
+        }
+    });
     connect(m_recoveryNotification, &Notification::clicked,
             this, &MasterKeyController::recoveryNotificationClicked,
             Qt::UniqueConnection);

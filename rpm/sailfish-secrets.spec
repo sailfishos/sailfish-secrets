@@ -24,6 +24,7 @@ BuildRequires:  qt5-plugin-sqldriver-sqlite
 BuildRequires:  pkgconfig(libcrypto)
 BuildRequires:  pkgconfig(libgbinder) >= 1.1.47
 BuildRequires:  pkgconfig(nemodevicelock)
+BuildRequires:  pkgconfig(nemonotifications-qt5)
 BuildRequires:  pkgconfig(glib-2.0)
 BuildRequires:  pkgconfig(gio-2.0)
 BuildRequires:  pkgconfig(gio-unix-2.0)
