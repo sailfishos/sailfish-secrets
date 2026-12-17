@@ -542,6 +542,16 @@ Daemon::ApiImpl::SecretsRequestQueue::SecretsRequestQueue(
     m_appPermissions = new Daemon::ApiImpl::ApplicationPermissions(this);
     m_requestProcessor = new Daemon::ApiImpl::RequestProcessor(m_appPermissions, autotestMode, this);
 
+    // An operation of a crypto storage plugin may wait for a secret stored
+    // in another plugin, e.g. a cached passphrase.  Give each of them its own
+    // thread, so that the other plugin can handle the request.
+    for (const QString &pluginName : m_requestProcessor->potentialCryptoStoragePlugins().keys()) {
+        QSharedPointer<QThreadPool> threadPool = QSharedPointer<QThreadPool>::create();
+        threadPool->setMaxThreadCount(1);
+        threadPool->setExpiryTimeout(-1);
+        m_cryptoStorageThreadPools.insert(pluginName, threadPool);
+    }
+
     setDBusObject(new Daemon::ApiImpl::SecretsDBusObject(this));
     qCDebug(lcSailfishSecretsDaemon) << "Secrets: initialization succeeded, awaiting client connections.";
 }
@@ -559,6 +569,11 @@ Sailfish::Secrets::Daemon::Controller *Daemon::ApiImpl::SecretsRequestQueue::con
 QWeakPointer<QThreadPool> Daemon::ApiImpl::SecretsRequestQueue::secretsThreadPool()
 {
     return m_secretsThreadPool.toWeakRef();
+}
+
+QWeakPointer<QThreadPool> Daemon::ApiImpl::SecretsRequestQueue::cryptoStorageThreadPool(const QString &pluginName) const
+{
+    return m_cryptoStorageThreadPools.value(pluginName).toWeakRef();
 }
 
 bool Daemon::ApiImpl::SecretsRequestQueue::generateKeyData(

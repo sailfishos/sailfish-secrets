@@ -23,6 +23,8 @@
 
 #include <sys/types.h>
 
+#include <functional>
+
 #include "Secrets/Plugins/extensionplugins.h"
 
 #include "Secrets/result.h"
@@ -682,6 +684,12 @@ private:
             bool collectionWasLocked);
 
 private:
+    typedef std::function<bool(const QList<StoragePluginWrapper*> &,
+                               const QList<EncryptedStoragePluginWrapper*> &)> MasterLockOperation;
+    // runs the operation on the thread of each plugin, and waits for it.
+    bool runForAllPlugins(const MasterLockOperation &operation);
+    bool masterUnlockPlugins();
+
     struct PendingRequest {
         PendingRequest()
             : callerPid(0), requestId(0), requestType(Sailfish::Secrets::Daemon::ApiImpl::InvalidRequest) {}
