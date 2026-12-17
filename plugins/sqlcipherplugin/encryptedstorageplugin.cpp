@@ -141,6 +141,7 @@ Daemon::Plugins::SqlCipherPlugin::createCollection(
         const QString &collectionName,
         const QByteArray &key)
 {
+    QMutexLocker pluginLocker(&m_databaseMutex);
     Result retn(Result::Succeeded);
     bool validName = collectionName.size() <= 31
             && collectionName != QStringLiteral("metadata")
@@ -182,6 +183,7 @@ Result
 Daemon::Plugins::SqlCipherPlugin::removeCollection(
         const QString &collectionName)
 {
+    QMutexLocker pluginLocker(&m_databaseMutex);
     Result retn(Result::Succeeded);
     Daemon::Sqlite::Database *db = m_collectionDatabases.take(collectionName);
     if (db) {
@@ -204,6 +206,7 @@ Daemon::Plugins::SqlCipherPlugin::isCollectionLocked(
         const QString &collectionName,
         bool *locked)
 {
+    QMutexLocker pluginLocker(&m_databaseMutex);
     Result retn(Result::Succeeded);
     Daemon::Sqlite::Database *db = m_collectionDatabases.value(collectionName);
     if (db) {
@@ -268,6 +271,7 @@ Daemon::Plugins::SqlCipherPlugin::setEncryptionKey(
         const QString &collectionName,
         const QByteArray &key)
 {
+    QMutexLocker pluginLocker(&m_databaseMutex);
     if (m_collectionDatabases.contains(collectionName)) {
         Daemon::Sqlite::Database *db = m_collectionDatabases.take(collectionName);
         if (db) {
@@ -291,6 +295,7 @@ Daemon::Plugins::SqlCipherPlugin::reencrypt(
         const QByteArray &oldkey,
         const QByteArray &newkey)
 {
+    QMutexLocker pluginLocker(&m_databaseMutex);
     Result retn = setEncryptionKey(collectionName, oldkey);
     if (retn.code() == Result::Succeeded) {
         Daemon::Sqlite::Database *db = m_collectionDatabases.value(collectionName);
@@ -338,6 +343,7 @@ Daemon::Plugins::SqlCipherPlugin::setSecret(
         const QByteArray &secret,
         const Secret::FilterData &filterData)
 {
+    QMutexLocker pluginLocker(&m_databaseMutex);
     // Note: don't disallow collectionName=standalone, since that's how we store standalone secrets.
     if (secretName.isEmpty()) {
         return Result(Result::InvalidSecretError,
@@ -500,6 +506,7 @@ Daemon::Plugins::SqlCipherPlugin::getSecret(
         QByteArray *secret,
         Secret::FilterData *filterData)
 {
+    QMutexLocker pluginLocker(&m_databaseMutex);
     // Note: don't disallow collectionName=standalone, since that's how we store standalone secrets.
     if (secretName.isEmpty()) {
         return Result(Result::InvalidSecretError,
@@ -606,6 +613,7 @@ Daemon::Plugins::SqlCipherPlugin::secretNames(
         const QString &collectionName,
         QStringList *secretNames)
 {
+    QMutexLocker pluginLocker(&m_databaseMutex);
     // Note: don't disallow collectionName=standalone, since that's how we store standalone secrets.
     if (collectionName.isEmpty()) {
         return Result(Result::InvalidCollectionError,
@@ -658,6 +666,7 @@ Daemon::Plugins::SqlCipherPlugin::findSecrets(
         StoragePlugin::FilterOperator filterOperator,
         QVector<Secret::Identifier> *identifiers)
 {
+    QMutexLocker pluginLocker(&m_databaseMutex);
     // Note: don't disallow collectionName=standalone, since that's how we store standalone secrets.
     if (collectionName.isEmpty()) {
         return Result(Result::InvalidCollectionError,
@@ -770,6 +779,7 @@ Daemon::Plugins::SqlCipherPlugin::removeSecret(
         const QString &collectionName,
         const QString &secretName)
 {
+    QMutexLocker pluginLocker(&m_databaseMutex);
     // Note: don't disallow collectionName=standalone, since that's how we store standalone secrets.
     if (secretName.isEmpty()) {
         return Result(Result::InvalidSecretError,

@@ -256,6 +256,7 @@ private:
     static QString databaseDirPath(bool isTestPlugin, const QString &databaseSubdir);
     Sailfish::Secrets::Result openCollectionDatabase(const QString &collectionName, const QByteArray &key, bool createIfNotExists);
     QMap<QString, Sailfish::Secrets::Daemon::Sqlite::Database *> m_collectionDatabases;
+    QMutex m_databaseMutex;
 
     QString m_databaseSubdir;
     QString m_databaseDirPath;

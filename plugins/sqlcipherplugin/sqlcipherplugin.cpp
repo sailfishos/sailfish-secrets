@@ -14,6 +14,7 @@ Q_PLUGIN_METADATA(IID Sailfish_Secrets_EncryptedStoragePlugin_IID)
 
 Sailfish::Secrets::Daemon::Plugins::SqlCipherPlugin::SqlCipherPlugin(QObject *parent)
     : QObject(parent)
+    , m_databaseMutex(QMutex::Recursive)
     , m_databaseSubdir(name())
     , m_databaseDirPath(databaseDirPath(name().endsWith(QStringLiteral(".test"), Qt::CaseInsensitive),
                                         m_databaseSubdir))
