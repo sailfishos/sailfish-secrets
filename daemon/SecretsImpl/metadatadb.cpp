@@ -228,30 +228,11 @@ Daemon::ApiImpl::MetadataDatabase::unlock(
         retn = Result(Result::IncorrectAuthenticationCodeError,
                       QLatin1String("The bookkeeping database key is not a 256 bit key"));
     } else {
-        if (!m_db.isOpen()) {
-            if (!openDatabase(hexKey)) {
-                retn = Result(Result::DatabaseError,
-                              QStringLiteral("Unable to initialize the bookkeeping database with the given key"));
-            }
-        } else {
-            const QString setupKeyStatement = QString::fromLatin1(setupEncryptionKey).arg(QString::fromLatin1(hexKey));
-            QString errorText;
-            Daemon::Sqlite::Database::Query kq = m_db.prepare(setupKeyStatement, &errorText);
-            if (!errorText.isEmpty()) {
-                retn = Result(Result::DatabaseQueryError,
-                              QString::fromUtf8("Unable to prepare setup key query: %1").arg(errorText));
-            } else if (!m_db.beginTransaction()) {
-                retn = Result(Result::DatabaseTransactionError,
-                              QString::fromUtf8("Unable to begin setup key transaction"));
-            } else if (!m_db.execute(kq, &errorText)) {
-                m_db.rollbackTransaction();
-                retn = Result(Result::DatabaseQueryError,
-                              QString::fromUtf8("Unable to execute setup key query: %1").arg(errorText));
-            } else if (!m_db.commitTransaction()) {
-                m_db.rollbackTransaction();
-                retn = Result(Result::DatabaseTransactionError,
-                              QString::fromUtf8("Unable to commit setup key transaction"));
-            }
+        // openDatabase() also applies the settings that must follow the key.
+        lock();
+        if (!openDatabase(hexKey)) {
+            retn = Result(Result::DatabaseError,
+                          QStringLiteral("Unable to initialize the bookkeeping database with the given key"));
         }
     }
 
