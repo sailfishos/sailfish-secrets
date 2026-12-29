@@ -27,6 +27,7 @@
 #include <QtCore/QLoggingCategory>
 
 #define Sailfish_Crypto_CryptoPlugin_IID "org.sailfishos.crypto.CryptoPlugin/1.0"
+#define Sailfish_Crypto_KeyMintOperationExtension_IID "org.sailfishos.crypto.KeyMintOperationExtension/1.2"
 
 SAILFISH_CRYPTO_API Q_DECLARE_LOGGING_CATEGORY(lcSailfishCryptoPlugin)
 
@@ -197,12 +198,53 @@ public:
             Sailfish::Crypto::CryptoManager::VerificationStatus *verificationStatus) = 0;
 };
 
+// Optional interfaces used by providers whose key material remains opaque to
+// sailfishsecretsd.  They are deliberately separate from CryptoPlugin so an
+// existing plugin does not gain new mandatory virtual methods.
+class SAILFISH_CRYPTO_API KeyMintOperationExtension
+{
+public:
+    virtual ~KeyMintOperationExtension() {}
+
+    virtual Sailfish::Crypto::Result keyMintOneShot(
+            quint32 operation,
+            const QByteArray &request,
+            qint32 *keyMintError,
+            QByteArray *response) = 0;
+    virtual Sailfish::Crypto::Result keyMintBegin(
+            const QByteArray &request,
+            qint32 *keyMintError,
+            quint64 *operationHandle,
+            QByteArray *response) = 0;
+    virtual Sailfish::Crypto::Result keyMintUpdate(
+            quint64 operationHandle,
+            const QByteArray &request,
+            qint32 *keyMintError,
+            QByteArray *response) = 0;
+    virtual Sailfish::Crypto::Result keyMintFinish(
+            quint64 operationHandle,
+            const QByteArray &request,
+            qint32 *keyMintError,
+            QByteArray *response) = 0;
+    virtual Sailfish::Crypto::Result keyMintAbort(
+            quint64 operationHandle,
+            qint32 *keyMintError) = 0;
+    virtual Sailfish::Crypto::Result keyMintDeviceLocked(
+            bool passwordOnly,
+            qint32 *keyMintError) = 0;
+    virtual Sailfish::Crypto::Result keyMintSetAuthenticationState(
+            quint64 secureUserId,
+            quint64 fingerprintAuthenticatorId,
+            qint32 *keyMintError) = 0;
+};
+
 } // namespace Crypto
 
 } // namespace Sailfish
 
 QT_BEGIN_NAMESPACE
 Q_DECLARE_INTERFACE(Sailfish::Crypto::CryptoPlugin, Sailfish_Crypto_CryptoPlugin_IID)
+Q_DECLARE_INTERFACE(Sailfish::Crypto::KeyMintOperationExtension, Sailfish_Crypto_KeyMintOperationExtension_IID)
 QT_END_NAMESPACE
 
 #endif // LIBSAILFISHCRYPTO_PLUGINAPI_EXTENSIONPLUGINS_H
