@@ -21,6 +21,7 @@ BuildRequires:  qt5-tools
 BuildRequires:  qt5-qttools-linguist
 BuildRequires:  qt5-plugin-sqldriver-sqlite
 BuildRequires:  pkgconfig(libcrypto)
+BuildRequires:  pkgconfig(libgbinder) >= 1.1.47
 BuildRequires:  pkgconfig(nemodevicelock)
 BuildRequires:  pkgconfig(glib-2.0)
 BuildRequires:  pkgconfig(gio-2.0)
@@ -216,6 +217,14 @@ Requires:   libsailfishcryptopluginapi = %{version}-%{release}
 
 %description -n %{secretsdaemon}-cryptoplugins-default
 %{summary}.
+
+%package -n %{secretsdaemon}-cryptoplugin-keymint
+Summary:    Android KeyMint crypto plugin
+Requires:   libsailfishcrypto = %{version}-%{release}
+Requires:   libsailfishcryptopluginapi = %{version}-%{release}
+
+%description -n %{secretsdaemon}-cryptoplugin-keymint
+The Android KeyMint plugin, usable by native clients and AppSupport.
 
 %package -n %{secretsdaemon}-cryptoplugins-gnupg
 Summary:    Sailfish OS crypto daemon plugins for GnuPG
@@ -430,6 +439,9 @@ systemctl daemon-reload || :
 
 %files -n %{secretsdaemon}-cryptoplugins-default
 %{_libdir}/Sailfish/Crypto/libsailfishcrypto-openssl.so
+
+%files -n %{secretsdaemon}-cryptoplugin-keymint
+%{_libdir}/Sailfish/Crypto/libsailfishcrypto-keymint.so
 
 %files -n %{secretsdaemon}-cryptoplugins-gnupg
 %{_libdir}/Sailfish/Crypto/libsailfishcrypto-openpgp.so
