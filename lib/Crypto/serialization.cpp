@@ -719,6 +719,27 @@ const QDBusArgument &operator>>(const QDBusArgument &argument, PluginInfo &info)
     return argument;
 }
 
+QDBusArgument &operator<<(QDBusArgument &argument, const ProviderInfo &info)
+{
+    argument.beginStructure();
+    argument << info.pluginInfo() << info.capabilitiesKnown()
+             << static_cast<quint32>(info.capabilities());
+    argument.endStructure();
+    return argument;
+}
+
+const QDBusArgument &operator>>(const QDBusArgument &argument, ProviderInfo &info)
+{
+    PluginInfo pluginInfo;
+    bool capabilitiesKnown = false;
+    quint32 capabilities = 0;
+    argument.beginStructure();
+    argument >> pluginInfo >> capabilitiesKnown >> capabilities;
+    argument.endStructure();
+    info = ProviderInfo(pluginInfo, capabilitiesKnown, QFlag(capabilities));
+    return argument;
+}
+
 QDBusArgument &operator<<(QDBusArgument &argument, const CipherRequest::CipherMode mode)
 {
     argument.beginStructure();

@@ -189,6 +189,9 @@ void Sailfish::Crypto::CryptoDaemonConnection::registerDBusTypes()
     qRegisterMetaType<Sailfish::Crypto::LockCodeRequest::LockStatus>("Sailfish::Crypto::LockCodeRequest::LockStatus");
     qRegisterMetaType<Sailfish::Crypto::PluginInfo>("Sailfish::Crypto::PluginInfo");
     qRegisterMetaType<QVector<Sailfish::Crypto::PluginInfo> >("QVector<Sailfish::Crypto::PluginInfo>");
+    qRegisterMetaType<Sailfish::Crypto::ProviderInfo>("Sailfish::Crypto::ProviderInfo");
+    qRegisterMetaType<Sailfish::Crypto::ProviderInfo::Capabilities>("Sailfish::Crypto::ProviderInfo::Capabilities");
+    qRegisterMetaType<QVector<Sailfish::Crypto::ProviderInfo> >("QVector<Sailfish::Crypto::ProviderInfo>");
 
     qDBusRegisterMetaType<Sailfish::Crypto::Key::Origin>();
     qDBusRegisterMetaType<Sailfish::Crypto::CryptoManager::Algorithm>();
@@ -220,4 +223,6 @@ void Sailfish::Crypto::CryptoDaemonConnection::registerDBusTypes()
     qDBusRegisterMetaType<Sailfish::Crypto::LockCodeRequest::LockStatus>();
     qDBusRegisterMetaType<Sailfish::Crypto::PluginInfo>();
     qDBusRegisterMetaType<QVector<Sailfish::Crypto::PluginInfo> >();
+    qDBusRegisterMetaType<Sailfish::Crypto::ProviderInfo>();
+    qDBusRegisterMetaType<QVector<Sailfish::Crypto::ProviderInfo> >();
 }

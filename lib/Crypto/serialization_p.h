@@ -17,6 +17,7 @@
 
 #include "Crypto/key.h"
 #include "Crypto/plugininfo.h"
+#include "Crypto/providerinfo.h"
 #include "Crypto/result.h"
 #include "Crypto/storedkeyrequest.h"
 #include "Crypto/cipherrequest.h"
@@ -76,6 +77,9 @@ const QDBusArgument &operator>>(const QDBusArgument &argument, Sailfish::Crypto:
 
 QDBusArgument &operator<<(QDBusArgument &argument, const Sailfish::Crypto::PluginInfo &pluginInfo) SAILFISH_CRYPTO_API;
 const QDBusArgument &operator>>(const QDBusArgument &argument, Sailfish::Crypto::PluginInfo &pluginInfo) SAILFISH_CRYPTO_API;
+
+QDBusArgument &operator<<(QDBusArgument &argument, const Sailfish::Crypto::ProviderInfo &providerInfo) SAILFISH_CRYPTO_API;
+const QDBusArgument &operator>>(const QDBusArgument &argument, Sailfish::Crypto::ProviderInfo &providerInfo) SAILFISH_CRYPTO_API;
 
 QDBusArgument &operator<<(QDBusArgument &argument, const Sailfish::Crypto::CipherRequest::CipherMode mode) SAILFISH_CRYPTO_API;
 const QDBusArgument &operator>>(const QDBusArgument &argument, Sailfish::Crypto::CipherRequest::CipherMode &mode) SAILFISH_CRYPTO_API;
