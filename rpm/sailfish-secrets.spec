@@ -16,6 +16,7 @@ BuildRequires:  pkgconfig(Qt5Quick)
 BuildRequires:  pkgconfig(Qt5QuickTest)
 BuildRequires:  pkgconfig(Qt5Concurrent)
 BuildRequires:  pkgconfig(qt5-boostable)
+BuildRequires:  mapplauncherd-devel
 BuildRequires:  qt5-qttools-qthelp-devel
 BuildRequires:  qt5-tools
 BuildRequires:  qt5-qttools-linguist
@@ -174,6 +175,8 @@ Requires:         libsailfishsecrets = %{version}-%{release}
 Requires:         systemd
 %{?systemd_requires}
 Requires:         mapplauncherd
+Requires:         mapplauncherd-identity
+Requires:         mapplauncherd-booster-silica-qt5-identity
 Requires:         libsailfishcrypto = %{version}-%{release}
 Requires:         qt5-plugin-sqldriver-sqlcipher
 Requires:         nemo-qml-plugin-systemsettings
@@ -434,6 +437,7 @@ systemctl daemon-reload || :
 %files -n %{secretsdaemon}-secretsplugin-common
 %{_libdir}/Sailfish/Secrets/libsailfishsecrets-inappauth.so
 %{_libdir}/Sailfish/Secrets/libsailfishsecrets-passwordagentauth.so
+%{_libdir}/Sailfish/Secrets/libsailfishsecrets-deviceauth.so
 %{_libdir}/Sailfish/Secrets/libsailfishsecrets-sqlcipher.so
 %{_datadir}/polkit-1/actions/org.sailfishos.secrets.policy
 
