@@ -218,6 +218,7 @@ Provides: %{secretsdaemon}-cryptoplugin-ssl
 Requires:   %{secretsdaemon} = %{version}-%{release}
 Requires:   libsailfishcrypto = %{version}-%{release}
 Requires:   libsailfishcryptopluginapi = %{version}-%{release}
+Requires:   %{secretsdaemon}-cryptoplugin-keymint = %{version}-%{release}
 
 %description -n %{secretsdaemon}-cryptoplugins-default
 %{summary}.

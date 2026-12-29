@@ -18,6 +18,21 @@ Result notSupported()
                   QStringLiteral("Operation is not exposed by the KeyMint plugin"));
 }
 
+Result masterKeyResult(const KeyMintBinderClient::CallResult &result,
+                       Result::ErrorCode keyMintError)
+{
+    if (result.succeeded()) {
+        return Result(Result::Succeeded);
+    }
+    if (!result.transportSucceeded) {
+        return Result(result.keyMintError == -68
+                      ? Result::CryptoManagerNotInitializedError
+                      : Result::DaemonError,
+                      result.errorMessage);
+    }
+    return Result(keyMintError, result.errorMessage);
+}
+
 Result keyMintResult(const KeyMintBinderClient::CallResult &result,
                      qint32 *keyMintError)
 {
@@ -124,6 +139,52 @@ Result KeyMintCryptoPlugin::updateCipherSession(quint64, const QByteArray &,
 Result KeyMintCryptoPlugin::finalizeCipherSession(quint64, const QByteArray &,
                                                   const QVariantMap &, quint32, QByteArray *,
                                                   CryptoManager::VerificationStatus *) { return notSupported(); }
+Result KeyMintCryptoPlugin::beginCreateMasterKey(
+        const QByteArray &rootKey,
+        quint32 sailfishUserId,
+        quint64 secureUserId,
+        const QByteArray &identityEpoch,
+        quint64 *challenge,
+        QByteArray *operationContext)
+{
+    return masterKeyResult(m_client->beginCreateMasterKey(
+                               rootKey, sailfishUserId, secureUserId,
+                               identityEpoch, challenge, operationContext),
+                           Result::CryptoPluginKeyGenerationError);
+}
+
+Result KeyMintCryptoPlugin::finishCreateMasterKey(
+        const QByteArray &operationContext,
+        const QByteArray &serializedHardwareAuthToken,
+        QByteArray *serializedEnvelope)
+{
+    return masterKeyResult(m_client->finishCreateMasterKey(
+                               operationContext, serializedHardwareAuthToken,
+                               serializedEnvelope),
+                           Result::CryptoPluginKeyGenerationError);
+}
+
+Result KeyMintCryptoPlugin::beginOpenMasterKey(
+        const QByteArray &serializedEnvelope,
+        quint64 *challenge,
+        QByteArray *operationContext)
+{
+    return masterKeyResult(m_client->beginOpenMasterKey(
+                               serializedEnvelope, challenge, operationContext),
+                           Result::CryptoPluginDecryptionError);
+}
+
+Result KeyMintCryptoPlugin::finishOpenMasterKey(
+        const QByteArray &operationContext,
+        const QByteArray &serializedHardwareAuthToken,
+        QByteArray *rootKey)
+{
+    return masterKeyResult(m_client->finishOpenMasterKey(
+                               operationContext, serializedHardwareAuthToken,
+                               rootKey),
+                           Result::CryptoPluginDecryptionError);
+}
+
 Result KeyMintCryptoPlugin::keyMintOneShot(
         quint32 operation,
         const QByteArray &request,

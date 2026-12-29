@@ -20,11 +20,13 @@ class KeyMintBinderClient;
 
 class KeyMintCryptoPlugin : public QObject,
         public virtual Sailfish::Crypto::CryptoPlugin,
+        public virtual Sailfish::Crypto::MasterKeyPluginExtension,
         public virtual Sailfish::Crypto::KeyMintOperationExtension
 {
     Q_OBJECT
     Q_PLUGIN_METADATA(IID Sailfish_Crypto_CryptoPlugin_IID)
     Q_INTERFACES(Sailfish::Crypto::CryptoPlugin
+                 Sailfish::Crypto::MasterKeyPluginExtension
                  Sailfish::Crypto::KeyMintOperationExtension)
 
 public:
@@ -93,6 +95,15 @@ public:
                                                    const QVariantMap &, quint32, QByteArray *,
                                                    CryptoManager::VerificationStatus *) Q_DECL_OVERRIDE;
 
+    Sailfish::Crypto::Result beginCreateMasterKey(const QByteArray &, quint32, quint64,
+                                                  const QByteArray &, quint64 *,
+                                                  QByteArray *) Q_DECL_OVERRIDE;
+    Sailfish::Crypto::Result finishCreateMasterKey(const QByteArray &, const QByteArray &,
+                                                   QByteArray *) Q_DECL_OVERRIDE;
+    Sailfish::Crypto::Result beginOpenMasterKey(const QByteArray &, quint64 *,
+                                                QByteArray *) Q_DECL_OVERRIDE;
+    Sailfish::Crypto::Result finishOpenMasterKey(const QByteArray &, const QByteArray &,
+                                                 QByteArray *) Q_DECL_OVERRIDE;
     Sailfish::Crypto::Result keyMintOneShot(quint32, const QByteArray &, qint32 *,
                                            QByteArray *) Q_DECL_OVERRIDE;
     Sailfish::Crypto::Result keyMintBegin(const QByteArray &, qint32 *, quint64 *,
