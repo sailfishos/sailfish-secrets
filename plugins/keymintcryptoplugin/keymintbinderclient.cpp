@@ -10,7 +10,11 @@
 
 #include <QtCore/QMutex>
 #include <QtCore/QMutexLocker>
+#include <QtCore/QVector>
 #include <QtCore/QtEndian>
+
+#include <openssl/evp.h>
+#include <openssl/x509.h>
 
 #include <cstring>
 #include <limits>
@@ -25,8 +29,12 @@ const char KeyMintInterface[] =
         "android.hardware.security.keymint.IKeyMintDevice";
 const char BinderDevice[] = "/dev/binder";
 
+const QByteArray OpaqueKeyMagic("SFKMKEY1", 8);
+
 const quint32 ProtocolVersion = 1;
 const quint32 MaximumBlobSize = 1024 * 1024;
+const quint32 MaximumParameters = 1024;
+const quint32 MaximumCertificates = 64;
 
 enum KeyMintError {
     KmOk = 0,
@@ -82,6 +90,51 @@ enum AppSupportOperation {
     ImportWrappedOperation = 15
 };
 
+enum KeyParameterValueTag {
+    ValueInvalid = 0,
+    ValueAlgorithm = 1,
+    ValueBlockMode = 2,
+    ValuePaddingMode = 3,
+    ValueDigest = 4,
+    ValueEcCurve = 5,
+    ValueOrigin = 6,
+    ValueKeyPurpose = 7,
+    ValueHardwareAuthenticatorType = 8,
+    ValueSecurityLevel = 9,
+    ValueBool = 10,
+    ValueInteger = 11,
+    ValueLongInteger = 12,
+    ValueDateTime = 13,
+    ValueBlob = 14
+};
+
+const quint32 TagPurpose = 0x20000001U;
+const quint32 TagAlgorithm = 0x10000002U;
+const quint32 TagKeySize = 0x30000003U;
+const quint32 TagBlockMode = 0x20000004U;
+const quint32 TagDigest = 0x20000005U;
+const quint32 TagPadding = 0x20000006U;
+const quint32 TagMinMacLength = 0x30000008U;
+const quint32 TagEcCurve = 0x1000000aU;
+const quint32 TagHardwareType = 0x10000130U;
+const quint32 TagUserSecureId = 0xa00001f6U;
+const quint32 TagNoAuthRequired = 0x700001f7U;
+const quint32 TagUserAuthType = 0x100001f8U;
+const quint32 TagAuthTimeout = 0x300001f9U;
+const quint32 TagOrigin = 0x100002beU;
+const quint32 TagAssociatedData = 0x900003e8U;
+const quint32 TagNonce = 0x900003e9U;
+const quint32 TagMacLength = 0x300003ebU;
+const quint32 TagConfirmationToken = 0x900003edU;
+const quint32 TagCertificateNotBefore = 0x600003f0U;
+const quint32 TagCertificateNotAfter = 0x600003f1U;
+
+const qint32 AlgorithmAes = 32;
+const qint32 BlockModeGcm = 32;
+const qint32 PaddingNone = 1;
+const qint32 AuthenticatorPassword = 1;
+const qint32 AuthenticatorFingerprint = 2;
+
 enum BinderException {
     ExceptionNone = 0,
     ExceptionServiceSpecific = -8,
@@ -102,6 +155,12 @@ void appendLittleEndian(QByteArray *output, T value)
 {
     const T encoded = qToLittleEndian(value);
     output->append(reinterpret_cast<const char *>(&encoded), sizeof(encoded));
+}
+
+void appendBlob(QByteArray *output, const QByteArray &blob)
+{
+    appendLittleEndian(output, quint32(blob.size()));
+    output->append(blob);
 }
 
 QByteArray serializeCapabilitiesResponse(qint32 securityLevel)
@@ -167,6 +226,336 @@ private:
     int m_offset;
 };
 
+struct Parameter
+{
+    quint32 tag;
+    qint32 valueTag;
+    quint64 scalar;
+    QByteArray blob;
+
+    Parameter()
+        : tag(0), valueTag(ValueInvalid), scalar(0) {}
+};
+
+struct OpaqueKey
+{
+    QByteArray rawBlob;
+    QVector<QByteArray> certificates;
+    QByteArray publicKey;
+};
+
+struct Characteristics
+{
+    QVector<Parameter> hardware;
+    QVector<Parameter> software;
+};
+
+struct KeyCreation
+{
+    OpaqueKey key;
+    Characteristics characteristics;
+};
+
+quint32 canonicalType(quint32 tag)
+{
+    switch (tag & 0xf0000000U) {
+    case 0x70000000U:
+        return 1;
+    case 0x10000000U:
+    case 0x20000000U:
+    case 0x30000000U:
+    case 0x40000000U:
+        return 2;
+    case 0x50000000U:
+    case 0x60000000U:
+    case 0xa0000000U:
+        return 3;
+    case 0x80000000U:
+    case 0x90000000U:
+        return 4;
+    default:
+        return 0;
+    }
+}
+
+qint32 parameterValueTag(quint32 tag)
+{
+    switch (tag) {
+    case TagAlgorithm:
+        return ValueAlgorithm;
+    case TagBlockMode:
+        return ValueBlockMode;
+    case TagPadding:
+        return ValuePaddingMode;
+    case TagDigest:
+        return ValueDigest;
+    case TagEcCurve:
+        return ValueEcCurve;
+    case TagOrigin:
+        return ValueOrigin;
+    case TagPurpose:
+        return ValueKeyPurpose;
+    case TagUserAuthType:
+        return ValueHardwareAuthenticatorType;
+    case TagHardwareType:
+        return ValueSecurityLevel;
+    default:
+        break;
+    }
+    switch (canonicalType(tag)) {
+    case 1:
+        return ValueBool;
+    case 2:
+        return ValueInteger;
+    case 3:
+        return (tag & 0xf0000000U) == 0x60000000U
+                ? ValueDateTime : ValueLongInteger;
+    case 4:
+        return ValueBlob;
+    default:
+        return ValueInvalid;
+    }
+}
+
+Parameter scalarParameter(quint32 tag, quint64 value)
+{
+    Parameter parameter;
+    parameter.tag = tag;
+    parameter.valueTag = parameterValueTag(tag);
+    parameter.scalar = value;
+    return parameter;
+}
+
+void addLegacyCertificateValidity(QVector<Parameter> *parameters)
+{
+    bool asymmetric = false;
+    bool notBefore = false;
+    bool notAfter = false;
+    for (const Parameter &parameter : *parameters) {
+        if (parameter.tag == TagAlgorithm) {
+            asymmetric = parameter.scalar == 1 || parameter.scalar == 3; // RSA or EC
+        }
+        notBefore |= parameter.tag == TagCertificateNotBefore;
+        notAfter |= parameter.tag == TagCertificateNotAfter;
+    }
+    if (asymmetric) {
+        // Legacy Keymaster omits certificate dates. Android constructs the
+        // app-facing certificate itself; these dates are only for KeyMint's
+        // internal certificate, from which we extract the public key.
+        if (!notBefore) {
+            *parameters << scalarParameter(TagCertificateNotBefore, 0);
+        }
+        if (!notAfter) {
+            // RFC 5280's undefined expiration: 9999-12-31T23:59:59Z.
+            *parameters << scalarParameter(TagCertificateNotAfter, Q_UINT64_C(253402300799000));
+        }
+    }
+}
+
+bool parseAuthSet(const QByteArray &serialized, QVector<Parameter> *parameters)
+{
+    Cursor cursor(serialized);
+    quint32 version = 0;
+    quint32 count = 0;
+    if (!parameters || !cursor.take(&version) || version != ProtocolVersion
+            || !cursor.take(&count) || count > MaximumParameters) {
+        return false;
+    }
+    QVector<Parameter> parsed;
+    parsed.reserve(static_cast<int>(count));
+    for (quint32 i = 0; i < count; ++i) {
+        Parameter parameter;
+        quint32 type = 0;
+        if (!cursor.take(&parameter.tag) || parameter.tag == 0
+                || !cursor.take(&type) || type != canonicalType(parameter.tag)
+                || !cursor.take(&parameter.scalar)
+                || !cursor.takeBlob(&parameter.blob)) {
+            return false;
+        }
+        if ((type == 1 && (parameter.scalar > 1 || !parameter.blob.isEmpty()))
+                || ((type == 2 || type == 3) && !parameter.blob.isEmpty())
+                || (type == 2 && parameter.scalar > 0xffffffffULL)
+                || (type == 4 && parameter.scalar != 0)) {
+            return false;
+        }
+        parameter.valueTag = parameterValueTag(parameter.tag);
+        if (parameter.valueTag == ValueInvalid) {
+            return false;
+        }
+        parsed.append(parameter);
+    }
+    if (!cursor.atEnd()) {
+        return false;
+    }
+    *parameters = parsed;
+    return true;
+}
+
+QByteArray serializeAuthSet(const QVector<Parameter> &parameters)
+{
+    if (parameters.size() > static_cast<int>(MaximumParameters)) {
+        return QByteArray();
+    }
+    QByteArray serialized;
+    appendLittleEndian(&serialized, ProtocolVersion);
+    appendLittleEndian(&serialized, quint32(parameters.size()));
+    for (const Parameter &parameter : parameters) {
+        const quint32 type = canonicalType(parameter.tag);
+        if (!type) {
+            return QByteArray();
+        }
+        appendLittleEndian(&serialized, parameter.tag);
+        appendLittleEndian(&serialized, type);
+        appendLittleEndian(&serialized, parameter.scalar);
+        appendBlob(&serialized, parameter.blob);
+    }
+    return serialized;
+}
+
+QByteArray serializeCharacteristics(const Characteristics &characteristics)
+{
+    const QByteArray hardware = serializeAuthSet(characteristics.hardware);
+    const QByteArray software = serializeAuthSet(characteristics.software);
+    if (hardware.isEmpty() || software.isEmpty()) {
+        return QByteArray();
+    }
+    QByteArray serialized;
+    appendLittleEndian(&serialized, ProtocolVersion);
+    appendBlob(&serialized, hardware);
+    appendBlob(&serialized, software);
+    return serialized;
+}
+
+bool policyMatchesIdentity(const QVector<Parameter> &parameters,
+                           quint64 activeSecureUserId,
+                           quint64 activeFingerprintAuthenticatorId)
+{
+    bool noAuthenticationRequired = false;
+    bool fingerprintAuthenticationAllowed = false;
+    bool haveSecureUserId = false;
+    bool secureUserIdsValid = true;
+    for (const Parameter &parameter : parameters) {
+        if (parameter.tag == TagNoAuthRequired
+                && parameter.valueTag == ValueBool && parameter.scalar == 1) {
+            noAuthenticationRequired = true;
+        } else if (parameter.tag == TagUserAuthType
+                   && parameter.valueTag == ValueHardwareAuthenticatorType
+                   && (parameter.scalar & AuthenticatorFingerprint) != 0) {
+            fingerprintAuthenticationAllowed = true;
+        }
+    }
+    for (const Parameter &parameter : parameters) {
+        if (parameter.tag == TagUserSecureId
+                && parameter.valueTag == ValueLongInteger) {
+            haveSecureUserId = true;
+            if (parameter.scalar != activeSecureUserId
+                    && (!fingerprintAuthenticationAllowed
+                        || !activeFingerprintAuthenticatorId
+                        || parameter.scalar != activeFingerprintAuthenticatorId)) {
+                secureUserIdsValid = false;
+            }
+        }
+    }
+    return noAuthenticationRequired
+            ? !haveSecureUserId : haveSecureUserId && secureUserIdsValid;
+}
+
+QByteArray extractPublicKey(const QVector<QByteArray> &certificates)
+{
+    if (certificates.isEmpty() || certificates.first().isEmpty()) {
+        return QByteArray();
+    }
+    const QByteArray &encoded = certificates.first();
+    const unsigned char *position =
+            reinterpret_cast<const unsigned char *>(encoded.constData());
+    X509 *certificate = d2i_X509(Q_NULLPTR, &position, encoded.size());
+    if (!certificate) {
+        position = reinterpret_cast<const unsigned char *>(encoded.constData());
+        EVP_PKEY *direct = d2i_PUBKEY(Q_NULLPTR, &position, encoded.size());
+        if (!direct) {
+            return QByteArray();
+        }
+        const int size = i2d_PUBKEY(direct, Q_NULLPTR);
+        QByteArray result;
+        if (size > 0) {
+            result.resize(size);
+            unsigned char *output = reinterpret_cast<unsigned char *>(result.data());
+            if (i2d_PUBKEY(direct, &output) != size) {
+                result.clear();
+            }
+        }
+        EVP_PKEY_free(direct);
+        return result;
+    }
+    EVP_PKEY *publicKey = X509_get_pubkey(certificate);
+    QByteArray result;
+    if (publicKey) {
+        const int size = i2d_PUBKEY(publicKey, Q_NULLPTR);
+        if (size > 0) {
+            result.resize(size);
+            unsigned char *output = reinterpret_cast<unsigned char *>(result.data());
+            if (i2d_PUBKEY(publicKey, &output) != size) {
+                result.clear();
+            }
+        }
+        EVP_PKEY_free(publicKey);
+    }
+    X509_free(certificate);
+    return result;
+}
+
+QByteArray serializeOpaqueKey(const OpaqueKey &key)
+{
+    if (key.rawBlob.isEmpty() || key.rawBlob.size() > static_cast<int>(MaximumBlobSize)
+            || key.certificates.size() > static_cast<int>(MaximumCertificates)) {
+        return QByteArray();
+    }
+    QByteArray serialized(OpaqueKeyMagic);
+    appendLittleEndian(&serialized, ProtocolVersion);
+    appendBlob(&serialized, key.rawBlob);
+    appendLittleEndian(&serialized, quint32(key.certificates.size()));
+    for (const QByteArray &certificate : key.certificates) {
+        appendBlob(&serialized, certificate);
+    }
+    appendBlob(&serialized, key.publicKey);
+    return serialized.size() <= static_cast<int>(MaximumBlobSize)
+            ? serialized : QByteArray();
+}
+
+bool parseOpaqueKey(const QByteArray &serialized, OpaqueKey *key)
+{
+    if (!key || serialized.isEmpty() || serialized.size() > static_cast<int>(MaximumBlobSize)) {
+        return false;
+    }
+    if (!serialized.startsWith(OpaqueKeyMagic)) {
+        key->rawBlob = serialized;
+        key->certificates.clear();
+        key->publicKey.clear();
+        return true;
+    }
+    Cursor cursor(serialized.mid(OpaqueKeyMagic.size()));
+    quint32 version = 0;
+    quint32 count = 0;
+    OpaqueKey parsed;
+    if (!cursor.take(&version) || version != ProtocolVersion
+            || !cursor.takeBlob(&parsed.rawBlob) || parsed.rawBlob.isEmpty()
+            || !cursor.take(&count) || count > MaximumCertificates) {
+        return false;
+    }
+    for (quint32 i = 0; i < count; ++i) {
+        QByteArray certificate;
+        if (!cursor.takeBlob(&certificate) || certificate.isEmpty()) {
+            return false;
+        }
+        parsed.certificates.append(certificate);
+    }
+    if (!cursor.takeBlob(&parsed.publicKey) || !cursor.atEnd()) {
+        return false;
+    }
+    *key = parsed;
+    return true;
+}
+
 void appendByteArray(GBinderWriter *writer, const QByteArray &bytes)
 {
     if (bytes.isEmpty()) {
@@ -177,6 +566,29 @@ void appendByteArray(GBinderWriter *writer, const QByteArray &bytes)
                     reinterpret_cast<const guint8 *>(bytes.constData()),
                     bytes.size());
     }
+}
+
+void appendNullByteArray(GBinderWriter *writer)
+{
+    gbinder_writer_append_int32(writer, static_cast<guint32>(-1));
+}
+
+bool readByteArray(GBinderReader *reader, QByteArray *bytes,
+                   quint32 maximumSize = MaximumBlobSize)
+{
+    const gsize before = gbinder_reader_bytes_read(reader);
+    gsize size = 0;
+    const guint8 *data = static_cast<const guint8 *>(
+                gbinder_reader_read_byte_array(reader, &size));
+    if (gbinder_reader_bytes_read(reader) == before || size > maximumSize
+            || (size && !data)) {
+        return false;
+    }
+    if (bytes) {
+        *bytes = size ? QByteArray(reinterpret_cast<const char *>(data), size)
+                      : QByteArray();
+    }
+    return true;
 }
 
 bool startParcelable(GBinderReader *reader, gsize *end, bool *nonNull)
@@ -203,6 +615,122 @@ bool startParcelable(GBinderReader *reader, gsize *end, bool *nonNull)
 bool finishParcelable(GBinderReader *reader, gsize end)
 {
     return reader && gbinder_reader_bytes_read(reader) == end;
+}
+
+void writeParameter(GBinderWriter *writer, const Parameter &parameter)
+{
+    GBinderWriter parameterWriter;
+    gbinder_writer_start_parcelable(writer, &parameterWriter);
+    gbinder_writer_append_int32(&parameterWriter, parameter.tag);
+
+    // KeyParameterValue is an AIDL union.  writeParcelable() prefixes it with
+    // the non-null marker, but unlike a structured parcelable the union itself
+    // has no size field.
+    gbinder_writer_append_int32(&parameterWriter, 1);
+    gbinder_writer_append_int32(&parameterWriter, parameter.valueTag);
+    switch (parameter.valueTag) {
+    case ValueLongInteger:
+    case ValueDateTime:
+        gbinder_writer_append_int64(&parameterWriter, parameter.scalar);
+        break;
+    case ValueBlob:
+        appendByteArray(&parameterWriter, parameter.blob);
+        break;
+    default:
+        gbinder_writer_append_int32(&parameterWriter, quint32(parameter.scalar));
+        break;
+    }
+    gbinder_writer_finish_parcelable(&parameterWriter);
+}
+
+void writeParameters(GBinderWriter *writer, const QVector<Parameter> &parameters)
+{
+    gbinder_writer_append_int32(writer, parameters.size());
+    for (const Parameter &parameter : parameters) {
+        writeParameter(writer, parameter);
+    }
+}
+
+bool readParameter(GBinderReader *reader, Parameter *parameter)
+{
+    gsize parameterEnd = 0;
+    bool nonNull = false;
+    if (!parameter || !startParcelable(reader, &parameterEnd, &nonNull)
+            || !nonNull) {
+        return false;
+    }
+    guint32 rawTag = 0;
+    bool ok = gbinder_reader_read_uint32(reader, &rawTag) && rawTag;
+    guint32 valuePresent = 0;
+    ok = ok && gbinder_reader_read_uint32(reader, &valuePresent)
+            && valuePresent == 1;
+    gint32 valueTag = ValueInvalid;
+    ok = ok && gbinder_reader_read_int32(reader, &valueTag);
+    quint64 scalar = 0;
+    QByteArray blob;
+    if (ok) {
+        switch (valueTag) {
+        case ValueLongInteger:
+        case ValueDateTime: {
+            guint64 value = 0;
+            ok = gbinder_reader_read_uint64(reader, &value);
+            scalar = value;
+            break;
+        }
+        case ValueBlob:
+            ok = readByteArray(reader, &blob);
+            break;
+        case ValueInvalid:
+        case ValueAlgorithm:
+        case ValueBlockMode:
+        case ValuePaddingMode:
+        case ValueDigest:
+        case ValueEcCurve:
+        case ValueOrigin:
+        case ValueKeyPurpose:
+        case ValueHardwareAuthenticatorType:
+        case ValueSecurityLevel:
+        case ValueBool:
+        case ValueInteger: {
+            guint32 value = 0;
+            ok = gbinder_reader_read_uint32(reader, &value);
+            scalar = value;
+            break;
+        }
+        default:
+            ok = false;
+            break;
+        }
+    }
+    if (!ok || !finishParcelable(reader, parameterEnd)
+            || parameterValueTag(rawTag) != valueTag) {
+        return false;
+    }
+    parameter->tag = rawTag;
+    parameter->valueTag = valueTag;
+    parameter->scalar = scalar;
+    parameter->blob = blob;
+    return true;
+}
+
+bool readParameters(GBinderReader *reader, QVector<Parameter> *parameters)
+{
+    gint32 count = 0;
+    if (!parameters || !gbinder_reader_read_int32(reader, &count)
+            || count < 0 || count > static_cast<gint32>(MaximumParameters)) {
+        return false;
+    }
+    QVector<Parameter> parsed;
+    parsed.reserve(count);
+    for (gint32 i = 0; i < count; ++i) {
+        Parameter parameter;
+        if (!readParameter(reader, &parameter)) {
+            return false;
+        }
+        parsed.append(parameter);
+    }
+    *parameters = parsed;
+    return true;
 }
 
 } // namespace
@@ -419,6 +947,191 @@ public:
         return result;
     }
 
+    static bool readCharacteristics(GBinderReader *reader,
+                                    Characteristics *characteristics)
+    {
+        gint32 count = 0;
+        if (!characteristics || !gbinder_reader_read_int32(reader, &count)
+                || count < 0 || count > 16) {
+            return false;
+        }
+        Characteristics parsed;
+        for (gint32 i = 0; i < count; ++i) {
+            gsize itemEnd = 0;
+            bool nonNull = false;
+            gint32 securityLevel = 0;
+            QVector<Parameter> authorizations;
+            if (!startParcelable(reader, &itemEnd, &nonNull)
+                    || !nonNull
+                    || !gbinder_reader_read_int32(reader, &securityLevel)
+                    || !readParameters(reader, &authorizations)
+                    || !finishParcelable(reader, itemEnd)) {
+                return false;
+            }
+            if (securityLevel == 0 || securityLevel == 100) {
+                parsed.software += authorizations;
+            } else if (securityLevel == 1 || securityLevel == 2) {
+                parsed.hardware += authorizations;
+            } else {
+                return false;
+            }
+        }
+        *characteristics = parsed;
+        return true;
+    }
+
+    static bool readKeyCreation(GBinderReader *reader, KeyCreation *creation)
+    {
+        gsize resultEnd = 0;
+        bool nonNull = false;
+        KeyCreation parsed;
+        if (!creation
+                || !startParcelable(reader, &resultEnd, &nonNull)
+                || !nonNull
+                || !readByteArray(reader, &parsed.key.rawBlob)
+                || parsed.key.rawBlob.isEmpty()
+                || !readCharacteristics(reader, &parsed.characteristics)) {
+            return false;
+        }
+        gint32 certificateCount = 0;
+        if (!gbinder_reader_read_int32(reader, &certificateCount)
+                || certificateCount < 0
+                || certificateCount > static_cast<gint32>(MaximumCertificates)) {
+            return false;
+        }
+        for (gint32 i = 0; i < certificateCount; ++i) {
+            gsize certificateEnd = 0;
+            bool certificateNonNull = false;
+            QByteArray certificate;
+            if (!startParcelable(reader, &certificateEnd, &certificateNonNull)
+                    || !certificateNonNull
+                    || !readByteArray(reader, &certificate)
+                    || certificate.isEmpty()
+                    || !finishParcelable(reader, certificateEnd)) {
+                return false;
+            }
+            parsed.key.certificates.append(certificate);
+        }
+        if (!finishParcelable(reader, resultEnd)) {
+            return false;
+        }
+        parsed.key.publicKey = extractPublicKey(parsed.key.certificates);
+        *creation = parsed;
+        return true;
+    }
+
+    CallResult generateKey(const QVector<Parameter> &parameters,
+                           KeyCreation *creation)
+    {
+        const CallResult ready = ensureClient();
+        if (!ready.succeeded()) {
+            return ready;
+        }
+        GBinderLocalRequest *request = gbinder_client_new_request(client);
+        if (!request) {
+            return CallResult(false, KmUnknownError,
+                              QStringLiteral("Unable to allocate generateKey request"));
+        }
+        GBinderWriter writer;
+        gbinder_local_request_init_writer(request, &writer);
+        writeParameters(&writer, parameters);
+        gbinder_writer_append_null_parcelable(&writer);
+
+        GBinderRemoteReply *reply = Q_NULLPTR;
+        GBinderReader reader;
+        CallResult result = transact(client, GenerateKeyTransaction,
+                                     request, &reply, &reader);
+        if (result.succeeded()
+                && (!readKeyCreation(&reader, creation)
+                    || !gbinder_reader_at_end(&reader))) {
+            result = parseFailure(QStringLiteral("generateKey"));
+        }
+        if (reply) {
+            gbinder_remote_reply_unref(reply);
+        }
+        gbinder_local_request_unref(request);
+        return result;
+    }
+
+    CallResult importKey(const QVector<Parameter> &parameters,
+                         qint32 format,
+                         const QByteArray &keyData,
+                         KeyCreation *creation)
+    {
+        const CallResult ready = ensureClient();
+        if (!ready.succeeded()) {
+            return ready;
+        }
+        GBinderLocalRequest *request = gbinder_client_new_request(client);
+        if (!request) {
+            return CallResult(false, KmUnknownError,
+                              QStringLiteral("Unable to allocate importKey request"));
+        }
+        GBinderWriter writer;
+        gbinder_local_request_init_writer(request, &writer);
+        writeParameters(&writer, parameters);
+        gbinder_writer_append_int32(&writer, format);
+        appendByteArray(&writer, keyData);
+        gbinder_writer_append_null_parcelable(&writer);
+
+        GBinderRemoteReply *reply = Q_NULLPTR;
+        GBinderReader reader;
+        CallResult result = transact(client, ImportKeyTransaction,
+                                     request, &reply, &reader);
+        if (result.succeeded()
+                && (!readKeyCreation(&reader, creation)
+                    || !gbinder_reader_at_end(&reader))) {
+            result = parseFailure(QStringLiteral("importKey"));
+        }
+        if (reply) {
+            gbinder_remote_reply_unref(reply);
+        }
+        gbinder_local_request_unref(request);
+        return result;
+    }
+
+    CallResult importWrappedKey(const QByteArray &wrappedKey,
+                                const QByteArray &wrappingKey,
+                                const QByteArray &maskingKey,
+                                const QVector<Parameter> &parameters,
+                                quint64 passwordSid,
+                                quint64 biometricSid,
+                                KeyCreation *creation)
+    {
+        const CallResult ready = ensureClient();
+        if (!ready.succeeded()) {
+            return ready;
+        }
+        GBinderLocalRequest *request = gbinder_client_new_request(client);
+        if (!request) {
+            return CallResult(false, KmUnknownError,
+                              QStringLiteral("Unable to allocate importWrappedKey request"));
+        }
+        GBinderWriter writer;
+        gbinder_local_request_init_writer(request, &writer);
+        appendByteArray(&writer, wrappedKey);
+        appendByteArray(&writer, wrappingKey);
+        appendByteArray(&writer, maskingKey);
+        writeParameters(&writer, parameters);
+        gbinder_writer_append_int64(&writer, passwordSid);
+        gbinder_writer_append_int64(&writer, biometricSid);
+
+        GBinderRemoteReply *reply = Q_NULLPTR;
+        GBinderReader reader;
+        CallResult result = transact(client, ImportWrappedKeyTransaction,
+                                     request, &reply, &reader);
+        if (result.succeeded()
+                && (!readKeyCreation(&reader, creation)
+                    || !gbinder_reader_at_end(&reader))) {
+            result = parseFailure(QStringLiteral("importWrappedKey"));
+        }
+        if (reply) {
+            gbinder_remote_reply_unref(reply);
+        }
+        gbinder_local_request_unref(request);
+        return result;
+    }
+
     CallResult addEntropy(const QByteArray &entropy)
     {
         const CallResult ready = ensureClient();
@@ -445,6 +1158,122 @@ public:
         }
         gbinder_local_request_unref(request);
         return result;
+    }
+
+    CallResult deleteKey(const QByteArray &rawKeyBlob)
+    {
+        const CallResult ready = ensureClient();
+        if (!ready.succeeded()) {
+            return ready;
+        }
+        GBinderLocalRequest *request = gbinder_client_new_request(client);
+        if (!request) {
+            return CallResult(false, KmUnknownError,
+                              QStringLiteral("Unable to allocate deleteKey request"));
+        }
+        GBinderWriter writer;
+        gbinder_local_request_init_writer(request, &writer);
+        appendByteArray(&writer, rawKeyBlob);
+        GBinderRemoteReply *reply = Q_NULLPTR;
+        GBinderReader reader;
+        CallResult result = transact(client, DeleteKeyTransaction,
+                                     request, &reply, &reader);
+        if (result.succeeded() && !gbinder_reader_at_end(&reader)) {
+            result = parseFailure(QStringLiteral("deleteKey"));
+        }
+        if (reply) {
+            gbinder_remote_reply_unref(reply);
+        }
+        gbinder_local_request_unref(request);
+        return result;
+    }
+
+    CallResult upgradeKey(const QByteArray &rawKeyBlob,
+                          const QVector<Parameter> &parameters,
+                          QByteArray *upgradedBlob)
+    {
+        const CallResult ready = ensureClient();
+        if (!ready.succeeded()) {
+            return ready;
+        }
+        GBinderLocalRequest *request = gbinder_client_new_request(client);
+        if (!request) {
+            return CallResult(false, KmUnknownError,
+                              QStringLiteral("Unable to allocate upgradeKey request"));
+        }
+        GBinderWriter writer;
+        gbinder_local_request_init_writer(request, &writer);
+        appendByteArray(&writer, rawKeyBlob);
+        writeParameters(&writer, parameters);
+        GBinderRemoteReply *reply = Q_NULLPTR;
+        GBinderReader reader;
+        CallResult result = transact(client, UpgradeKeyTransaction,
+                                     request, &reply, &reader);
+        if (result.succeeded()
+                && (!readByteArray(&reader, upgradedBlob) || upgradedBlob->isEmpty()
+                    || !gbinder_reader_at_end(&reader))) {
+            result = parseFailure(QStringLiteral("upgradeKey"));
+        }
+        if (reply) {
+            gbinder_remote_reply_unref(reply);
+        }
+        gbinder_local_request_unref(request);
+        return result;
+    }
+
+    CallResult keyCharacteristics(const QByteArray &rawKeyBlob,
+                                  const QByteArray &applicationId,
+                                  const QByteArray &applicationData,
+                                  Characteristics *characteristics)
+    {
+        const CallResult ready = ensureClient();
+        if (!ready.succeeded()) {
+            return ready;
+        }
+        GBinderLocalRequest *request = gbinder_client_new_request(client);
+        if (!request) {
+            return CallResult(false, KmUnknownError,
+                              QStringLiteral("Unable to allocate characteristics request"));
+        }
+        GBinderWriter writer;
+        gbinder_local_request_init_writer(request, &writer);
+        appendByteArray(&writer, rawKeyBlob);
+        appendByteArray(&writer, applicationId);
+        appendByteArray(&writer, applicationData);
+        GBinderRemoteReply *reply = Q_NULLPTR;
+        GBinderReader reader;
+        CallResult result = transact(client, GetKeyCharacteristicsTransaction,
+                                     request, &reply, &reader);
+        if (result.succeeded()
+                && (!readCharacteristics(&reader, characteristics)
+                    || !gbinder_reader_at_end(&reader))) {
+            result = parseFailure(QStringLiteral("getKeyCharacteristics"));
+        }
+        if (reply) {
+            gbinder_remote_reply_unref(reply);
+        }
+        gbinder_local_request_unref(request);
+        return result;
+    }
+
+    CallResult validatePolicy(const QVector<Parameter> &parameters) const
+    {
+        // Unauthenticated native keys do not depend on a broker identity.
+        bool noAuthenticationRequired = false;
+        for (const Parameter &parameter : parameters) {
+            noAuthenticationRequired |= parameter.tag == TagNoAuthRequired
+                    && parameter.scalar == 1;
+        }
+        if (!brokerSecureUserId && !noAuthenticationRequired) {
+            return CallResult(true, KmNotConfigured,
+                              QStringLiteral("No active Sailfish Gatekeeper identity"));
+        }
+        if (!policyMatchesIdentity(parameters, brokerSecureUserId,
+                                   activeFingerprintAuthenticatorId)) {
+            return CallResult(true, KmInvalidUserId,
+                              QStringLiteral("Key policy contains an inactive authenticator ID"));
+        }
+        return CallResult(true, KmOk);
     }
 
     QMutex mutex;
@@ -488,6 +1317,147 @@ KeyMintBinderClient::CallResult KeyMintBinderClient::oneShot(
         }
         return result;
     }
+    if (operation == GenerateOperation || operation == ImportOperation) {
+        qint32 format = 0;
+        QByteArray serializedParameters;
+        QByteArray keyData;
+        if ((operation == ImportOperation && !cursor.take(&format))
+                || !cursor.takeBlob(&serializedParameters)
+                || (operation == ImportOperation
+                    && (!cursor.takeBlob(&keyData) || keyData.isEmpty()))
+                || !cursor.atEnd()) {
+            return CallResult(true, KmInvalidArgument);
+        }
+        QVector<Parameter> parameters;
+        if (!parseAuthSet(serializedParameters, &parameters)) {
+            return CallResult(true, KmInvalidArgument);
+        }
+        CallResult result = d->validatePolicy(parameters);
+        if (!result.succeeded()) {
+            return result;
+        }
+        addLegacyCertificateValidity(&parameters);
+        KeyCreation creation;
+        result = operation == GenerateOperation
+                ? d->generateKey(parameters, &creation)
+                : d->importKey(parameters, format, keyData, &creation);
+        if (!result.succeeded()) {
+            return result;
+        }
+        const QByteArray opaque = serializeOpaqueKey(creation.key);
+        const QByteArray characteristics = serializeCharacteristics(
+                    creation.characteristics);
+        if (opaque.isEmpty() || characteristics.isEmpty()) {
+            d->deleteKey(creation.key.rawBlob);
+            return CallResult(false, KmUnknownError,
+                              QStringLiteral("Unable to serialize KeyMint key result"));
+        }
+        appendBlob(response, opaque);
+        appendBlob(response, characteristics);
+        return CallResult(true, KmOk);
+    }
+    if (operation == ImportWrappedOperation) {
+        QByteArray wrapped;
+        QByteArray wrappingOpaque;
+        QByteArray masking;
+        QByteArray serializedParameters;
+        quint64 passwordSid = 0;
+        quint64 biometricSid = 0;
+        OpaqueKey wrappingKey;
+        QVector<Parameter> parameters;
+        if (!cursor.takeBlob(&wrapped) || wrapped.isEmpty()
+                || !cursor.takeBlob(&wrappingOpaque)
+                || !cursor.takeBlob(&masking)
+                || !cursor.takeBlob(&serializedParameters)
+                || !cursor.take(&passwordSid) || !cursor.take(&biometricSid)
+                || !cursor.atEnd()
+                || !parseOpaqueKey(wrappingOpaque, &wrappingKey)
+                || !parseAuthSet(serializedParameters, &parameters)) {
+            return CallResult(true, KmInvalidArgument);
+        }
+        if (!d->brokerSecureUserId) {
+            return CallResult(true, KmNotConfigured);
+        }
+        if (passwordSid && passwordSid != d->brokerSecureUserId) {
+            return CallResult(true, KmInvalidUserId,
+                              QStringLiteral("Wrapped-key password SID is not the Sailfish SID"));
+        }
+        if (biometricSid
+                && biometricSid != d->activeFingerprintAuthenticatorId) {
+            return CallResult(true, KmInvalidUserId,
+                              QStringLiteral("Wrapped-key biometric SID is not active"));
+        }
+        KeyCreation creation;
+        CallResult result = d->importWrappedKey(
+                    wrapped, wrappingKey.rawBlob, masking, parameters,
+                    passwordSid, biometricSid, &creation);
+        if (!result.succeeded()) {
+            return result;
+        }
+        const QByteArray opaque = serializeOpaqueKey(creation.key);
+        const QByteArray characteristics = serializeCharacteristics(
+                    creation.characteristics);
+        if (opaque.isEmpty() || characteristics.isEmpty()) {
+            d->deleteKey(creation.key.rawBlob);
+            return CallResult(false, KmUnknownError,
+                              QStringLiteral("Unable to serialize wrapped key result"));
+        }
+        appendBlob(response, opaque);
+        appendBlob(response, characteristics);
+        return CallResult(true, KmOk);
+    }
+    if (operation == ExportOperation) {
+        quint32 format = 0;
+        QByteArray opaqueData;
+        QByteArray applicationId;
+        QByteArray applicationData;
+        OpaqueKey key;
+        if (!cursor.take(&format) || !cursor.takeBlob(&opaqueData)
+                || !cursor.takeBlob(&applicationId)
+                || !cursor.takeBlob(&applicationData) || !cursor.atEnd()
+                || !parseOpaqueKey(opaqueData, &key)) {
+            return CallResult(true, KmInvalidKeyBlob);
+        }
+        Q_UNUSED(applicationId)
+        Q_UNUSED(applicationData)
+        if (format != 0 || key.publicKey.isEmpty()) {
+            return CallResult(true, KmUnsupportedKeyFormat);
+        }
+        appendBlob(response, key.publicKey);
+        return CallResult(true, KmOk);
+    }
+    if (operation == CharacteristicsOperation) {
+        QByteArray opaqueData;
+        QByteArray applicationId;
+        QByteArray applicationData;
+        OpaqueKey key;
+        if (!cursor.takeBlob(&opaqueData)
+                || !cursor.takeBlob(&applicationId)
+                || !cursor.takeBlob(&applicationData) || !cursor.atEnd()
+                || !parseOpaqueKey(opaqueData, &key)) {
+            return CallResult(true, KmInvalidKeyBlob);
+        }
+        Characteristics characteristics;
+        CallResult result = d->keyCharacteristics(
+                    key.rawBlob, applicationId, applicationData, &characteristics);
+        if (!result.succeeded()) {
+            return result;
+        }
+        *response = serializeCharacteristics(characteristics);
+        return response->isEmpty()
+                ? CallResult(false, KmUnknownError,
+                             QStringLiteral("Unable to serialize key characteristics"))
+                : CallResult(true, KmOk);
+    }
+    if (operation == DeleteOperation) {
+        QByteArray opaqueData;
+        OpaqueKey key;
+        if (!cursor.takeBlob(&opaqueData) || !cursor.atEnd()
+                || !parseOpaqueKey(opaqueData, &key)) {
+            return CallResult(true, KmInvalidKeyBlob);
+        }
+        return d->deleteKey(key.rawBlob);
+    }
     if (operation == DeleteAllOperation) {
         // AppSupport deletion is intentionally scoped to records owned by the
         // calling instance.  Calling KeyMint deleteAllKeys here would also
@@ -501,6 +1471,31 @@ KeyMintBinderClient::CallResult KeyMintBinderClient::oneShot(
             return CallResult(true, KmInvalidArgument);
         }
         return d->addEntropy(entropy);
+    }
+    if (operation == UpgradeOperation) {
+        QByteArray opaqueData;
+        QByteArray serializedParameters;
+        OpaqueKey key;
+        QVector<Parameter> parameters;
+        if (!cursor.takeBlob(&opaqueData)
+                || !cursor.takeBlob(&serializedParameters) || !cursor.atEnd()
+                || !parseOpaqueKey(opaqueData, &key)
+                || !parseAuthSet(serializedParameters, &parameters)) {
+            return CallResult(true, KmInvalidKeyBlob);
+        }
+        QByteArray upgraded;
+        CallResult result = d->upgradeKey(key.rawBlob, parameters, &upgraded);
+        if (!result.succeeded()) {
+            return result;
+        }
+        key.rawBlob = upgraded;
+        const QByteArray upgradedOpaque = serializeOpaqueKey(key);
+        if (upgradedOpaque.isEmpty()) {
+            return CallResult(false, KmUnknownError,
+                              QStringLiteral("Unable to serialize upgraded key"));
+        }
+        appendBlob(response, upgradedOpaque);
+        return CallResult(true, KmOk);
     }
     if (operation == AttestOperation) {
         // A generation-time certificate chain is not an attestation response
