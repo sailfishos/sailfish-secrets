@@ -30,6 +30,8 @@ void Sailfish::Crypto::Plugin::CryptoPlugin::registerTypes(const char *uri)
     qRegisterMetaType<Sailfish::Crypto::Request::Status>("Sailfish::Crypto::Request::Status");
     qmlRegisterUncreatableType<Sailfish::Crypto::PluginInfo>(uri, 1, 0, "PluginInfo", QStringLiteral("PluginInfo objects cannot be constructed directly in QML"));
     qmlRegisterType<Sailfish::Crypto::Plugin::PluginInfoRequestWrapper>(uri, 1, 0, "PluginInfoRequest");
+    qmlRegisterUncreatableType<Sailfish::Crypto::ProviderInfo>(uri, 1, 0, "ProviderInfo", QStringLiteral("ProviderInfo objects cannot be constructed directly in QML"));
+    qmlRegisterType<Sailfish::Crypto::Plugin::ProviderSelectionRequestWrapper>(uri, 1, 0, "ProviderSelectionRequest");
     qmlRegisterType<Sailfish::Crypto::SeedRandomDataGeneratorRequest>(uri, 1, 0, "SeedRandomDataGeneratorRequest");
     qmlRegisterType<Sailfish::Crypto::GenerateRandomDataRequest>(uri, 1, 0, "GenerateRandomDataRequest");
     qmlRegisterType<Sailfish::Crypto::GenerateKeyRequest>(uri, 1, 0, "GenerateKeyRequest");
@@ -58,6 +60,53 @@ void Sailfish::Crypto::Plugin::CryptoPlugin::registerTypes(const char *uri)
     qmlRegisterUncreatableType<Sailfish::Crypto::InteractionParameters::PromptText>(uri, 1, 0, "PromptText", QStringLiteral("Can't construct PromptText in QML"));
 
     qmlRegisterType<Sailfish::Crypto::Plugin::CryptoManager>(uri, 1, 0, "CryptoManager");
+}
+
+static QVariantList providerList(const QVector<Sailfish::Crypto::ProviderInfo> &providers)
+{
+    QVariantList list;
+    list.reserve(providers.size());
+    for (const Sailfish::Crypto::ProviderInfo &provider : providers) {
+        list.append(QVariant::fromValue(provider));
+    }
+    return list;
+}
+
+/*!
+  \qmltype ProviderSelectionRequest
+  \brief Discovers native crypto providers and selects a unique match.
+  \inqmlmodule Sailfish.Crypto
+  \inherits Request
+  \instantiates Sailfish::Crypto::ProviderSelectionRequest
+
+  Bind manager to a CryptoManager and choose SelectProvider to select an
+  available provider with the requested capabilities.
+
+  \qml
+  ProviderSelectionRequest {
+      manager: cryptoManager
+      mode: ProviderSelectionRequest.SelectProvider
+      requiredCapabilities: ProviderInfo.NonExportableKeys
+  }
+  \endqml
+*/
+Sailfish::Crypto::Plugin::ProviderSelectionRequestWrapper::ProviderSelectionRequestWrapper(QObject *parent)
+    : Sailfish::Crypto::ProviderSelectionRequest(parent)
+{
+    connect(this, &Sailfish::Crypto::ProviderSelectionRequest::providersChanged,
+            this, &ProviderSelectionRequestWrapper::providersChanged);
+    connect(this, &Sailfish::Crypto::ProviderSelectionRequest::matchingProvidersChanged,
+            this, &ProviderSelectionRequestWrapper::matchingProvidersChanged);
+}
+
+QVariantList Sailfish::Crypto::Plugin::ProviderSelectionRequestWrapper::providers() const
+{
+    return providerList(ProviderSelectionRequest::providers());
+}
+
+QVariantList Sailfish::Crypto::Plugin::ProviderSelectionRequestWrapper::matchingProviders() const
+{
+    return providerList(ProviderSelectionRequest::matchingProviders());
 }
 
 /*!

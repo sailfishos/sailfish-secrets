@@ -14,6 +14,7 @@
 #include "Crypto/result.h"
 #include "Crypto/key.h"
 #include "Crypto/plugininfo.h"
+#include "Crypto/providerinfo.h"
 #include "Crypto/storedkeyrequest.h"
 #include "Crypto/keypairgenerationparameters.h"
 #include "Crypto/keyderivationparameters.h"
@@ -48,6 +49,9 @@ public:
     QDBusPendingReply<Sailfish::Crypto::Result,
                       QVector<Sailfish::Crypto::PluginInfo>,
                       QVector<Sailfish::Crypto::PluginInfo> > getPluginInfo();
+
+    QDBusPendingReply<Sailfish::Crypto::Result,
+                      QVector<Sailfish::Crypto::ProviderInfo> > getProviderInfo();
 
     QDBusPendingReply<Sailfish::Crypto::Result> seedRandomDataGenerator(
             const QByteArray &seedData,

@@ -16,6 +16,7 @@
 
 #include "Crypto/key.h"
 #include "Crypto/plugininfo.h"
+#include "Crypto/providerinfo.h"
 #include "Crypto/storedkeyrequest.h"
 #include "Crypto/interactionparameters.h"
 #include "Crypto/keyderivationparameters.h"
@@ -51,6 +52,12 @@ class CryptoDBusObject : public Secrets::Daemon::ApiImpl::DBusObject
     Q_CLASSINFO("D-Bus Interface", "org.sailfishos.crypto")
     Q_CLASSINFO("D-Bus Introspection", ""
     "  <interface name=\"org.sailfishos.crypto\">\n"
+    "      <method name=\"getProviderInfo\">\n"
+    "          <arg name=\"result\" type=\"(iiis)\" direction=\"out\" />\n"
+    "          <arg name=\"providers\" type=\"a((ssii)bu)\" direction=\"out\" />\n"
+    "          <annotation name=\"org.qtproject.QtDBus.QtTypeName.Out0\" value=\"Sailfish::Crypto::Result\" />\n"
+    "          <annotation name=\"org.qtproject.QtDBus.QtTypeName.Out1\" value=\"QVector&lt;Sailfish::Crypto::ProviderInfo&gt;\" />\n"
+    "      </method>\n"
     "      <method name=\"getPluginInfo\">\n"
     "          <arg name=\"result\" type=\"(iiis)\" direction=\"out\" />\n"
     "          <arg name=\"cryptoPlugins\" type=\"a(ssi)\" direction=\"out\" />\n"
@@ -335,6 +342,11 @@ public:
     CryptoDBusObject(Sailfish::Crypto::Daemon::ApiImpl::CryptoRequestQueue *parent);
 
 public Q_SLOTS:
+    void getProviderInfo(
+            const QDBusMessage &message,
+            Sailfish::Crypto::Result &result,
+            QVector<Sailfish::Crypto::ProviderInfo> &providers);
+
     void getPluginInfo(
             const QDBusMessage &message,
             Sailfish::Crypto::Result &result,
@@ -618,7 +630,8 @@ enum RequestType {
     QueryLockStatusRequest,
     ModifyLockCodeRequest,
     ProvideLockCodeRequest,
-    ForgetLockCodeRequest
+    ForgetLockCodeRequest,
+    GetProviderInfoRequest
 };
 
 } // ApiImpl
