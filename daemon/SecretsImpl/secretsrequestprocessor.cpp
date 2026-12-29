@@ -220,6 +220,17 @@ bool Daemon::ApiImpl::RequestProcessor::initializePlugins()
     return future.result();
 }
 
+bool Daemon::ApiImpl::RequestProcessor::lockPlugins()
+{
+    QFuture<bool> future = QtConcurrent::run(
+                m_requestQueue->secretsThreadPool().data(),
+                &Daemon::ApiImpl::masterLockPlugins,
+                m_storagePlugins.values(),
+                m_encryptedStoragePlugins.values());
+    future.waitForFinished();
+    return future.result();
+}
+
 // retrieve information about available plugins
 Result
 Daemon::ApiImpl::RequestProcessor::getPluginInfo(
