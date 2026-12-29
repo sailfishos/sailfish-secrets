@@ -11,6 +11,8 @@ HEADERS += \
     $$PWD/secretsrequestprocessor_p.h \
     $$PWD/applicationpermissions_p.h \
     $$PWD/dataprotector_p.h \
+    $$PWD/devicelockbrokerclient_p.h \
+    $$PWD/keymintdevicelocknotifier_p.h \
     $$PWD/masterkeymanager_p.h
 
 SOURCES += \
@@ -21,6 +23,8 @@ SOURCES += \
     $$PWD/secretsrequestprocessor.cpp \
     $$PWD/applicationpermissions.cpp \
     $$PWD/dataprotector.cpp \
+    $$PWD/devicelockbrokerclient.cpp \
+    $$PWD/keymintdevicelocknotifier.cpp \
     $$PWD/masterkeymanager.cpp
 
 SOURCES += \
