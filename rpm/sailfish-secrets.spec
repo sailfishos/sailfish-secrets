@@ -15,6 +15,7 @@ BuildRequires:  pkgconfig(Qt5Qml)
 BuildRequires:  pkgconfig(Qt5Quick)
 BuildRequires:  pkgconfig(Qt5QuickTest)
 BuildRequires:  pkgconfig(Qt5Concurrent)
+BuildRequires:  pkgconfig(Qt5Network)
 BuildRequires:  pkgconfig(qt5-boostable)
 BuildRequires:  mapplauncherd-devel
 BuildRequires:  qt5-qttools-qthelp-devel
