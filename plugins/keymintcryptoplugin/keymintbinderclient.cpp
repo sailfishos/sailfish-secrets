@@ -378,6 +378,15 @@ void addLegacyCertificateValidity(QVector<Parameter> *parameters)
     }
 }
 
+Parameter blobParameter(quint32 tag, const QByteArray &value)
+{
+    Parameter parameter;
+    parameter.tag = tag;
+    parameter.valueTag = ValueBlob;
+    parameter.blob = value;
+    return parameter;
+}
+
 bool parseAuthSet(const QByteArray &serialized, QVector<Parameter> *parameters)
 {
     Cursor cursor(serialized);
@@ -877,6 +886,8 @@ QByteArray confirmationToken(const QVector<Parameter> &parameters)
     return QByteArray();
 }
 
+#include "keymaster4_p.h"
+
 } // namespace
 
 KeyMintBinderClient::CallResult::CallResult(
@@ -901,15 +912,18 @@ public:
         GBinderRemoteObject *remote;
         GBinderClient *client;
         quint64 challenge;
+        bool hidl;
 
         BinderOperation()
-            : remote(Q_NULLPTR), client(Q_NULLPTR), challenge(0) {}
+            : remote(Q_NULLPTR), client(Q_NULLPTR), challenge(0), hidl(false) {}
     };
 
     Private()
         : serviceManager(Q_NULLPTR)
         , remote(Q_NULLPTR)
         , client(Q_NULLPTR)
+        , hidlManager(Q_NULLPTR)
+        , hidl(false)
         , brokerSecureUserId(0)
         , activeFingerprintAuthenticatorId(0)
         , nextOperationHandle(0x8000000000000001ULL)
@@ -924,6 +938,7 @@ public:
         if (serviceManager) {
             gbinder_servicemanager_unref(serviceManager);
         }
+        if (hidlManager) gbinder_servicemanager_unref(hidlManager);
     }
 
     CallResult ensureClient()
@@ -939,13 +954,20 @@ public:
         GBinderRemoteObject *service = serviceManager
                 ? gbinder_servicemanager_get_service_sync(serviceManager, KeyMintService, Q_NULLPTR)
                 : Q_NULLPTR;
+        hidl = false;
+        if (!service) {
+            if (!hidlManager) hidlManager = gbinder_servicemanager_new("/dev/hwbinder");
+            service = hidlManager ? gbinder_servicemanager_get_service_sync(
+                        hidlManager, Keymaster4::Service, Q_NULLPTR) : Q_NULLPTR;
+            hidl = service != Q_NULLPTR;
+        }
         if (!service) {
             return CallResult(false, KmHardwareTypeUnavailable,
-                              QStringLiteral("AIDL KeyMint service is unavailable"));
+                              QStringLiteral("Neither AIDL KeyMint nor HIDL Keymaster 4.0 is available"));
         }
         // Service-manager results are autoreleased; retain our own reference.
         remote = gbinder_remote_object_ref(service);
-        client = gbinder_client_new(remote, KeyMintInterface);
+        client = gbinder_client_new(remote, hidl ? Keymaster4::Interface : KeyMintInterface);
         if (!client) {
             clearService();
             return CallResult(false, KmHardwareTypeUnavailable,
@@ -971,7 +993,9 @@ public:
         if (!operation) {
             return;
         }
-        if (sendAbort && operation->client) {
+        if (sendAbort && operation->client && operation->hidl) {
+            Keymaster4::abort(operation->client, operation->challenge);
+        } else if (sendAbort && operation->client) {
             GBinderLocalRequest *request = gbinder_client_new_request(operation->client);
             if (request) {
                 int status = 0;
@@ -1099,6 +1123,9 @@ public:
         if (!ready.succeeded()) {
             return ready;
         }
+        if (hidl) {
+            return Keymaster4::getHardwareInfo(client, securityLevel);
+        }
         GBinderLocalRequest *request = gbinder_client_new_request(client);
         if (!request) {
             return CallResult(false, KmUnknownError,
@@ -1222,6 +1249,7 @@ public:
         if (!ready.succeeded()) {
             return ready;
         }
+        if (hidl) { return Keymaster4::generate(client, parameters, creation); }
         GBinderLocalRequest *request = gbinder_client_new_request(client);
         if (!request) {
             return CallResult(false, KmUnknownError,
@@ -1257,6 +1285,7 @@ public:
         if (!ready.succeeded()) {
             return ready;
         }
+        if (hidl) { return Keymaster4::importKey(client, parameters, format, keyData, creation); }
         GBinderLocalRequest *request = gbinder_client_new_request(client);
         if (!request) {
             return CallResult(false, KmUnknownError,
@@ -1297,6 +1326,10 @@ public:
         if (!ready.succeeded()) {
             return ready;
         }
+        if (hidl) {
+            return Keymaster4::importWrappedKey(client, wrappedKey, wrappingKey, maskingKey,
+                                                parameters, passwordSid, biometricSid, creation);
+        }
         GBinderLocalRequest *request = gbinder_client_new_request(client);
         if (!request) {
             return CallResult(false, KmUnknownError,
@@ -1333,6 +1366,7 @@ public:
         if (!ready.succeeded()) {
             return ready;
         }
+        if (hidl) { return Keymaster4::addEntropy(client, entropy); }
         GBinderLocalRequest *request = gbinder_client_new_request(client);
         if (!request) {
             return CallResult(false, KmUnknownError,
@@ -1361,6 +1395,7 @@ public:
         if (!ready.succeeded()) {
             return ready;
         }
+        if (hidl) { return Keymaster4::deleteKey(client, rawKeyBlob); }
         GBinderLocalRequest *request = gbinder_client_new_request(client);
         if (!request) {
             return CallResult(false, KmUnknownError,
@@ -1391,6 +1426,7 @@ public:
         if (!ready.succeeded()) {
             return ready;
         }
+        if (hidl) { return Keymaster4::upgradeKey(client, rawKeyBlob, parameters, upgradedBlob); }
         GBinderLocalRequest *request = gbinder_client_new_request(client);
         if (!request) {
             return CallResult(false, KmUnknownError,
@@ -1424,6 +1460,10 @@ public:
         const CallResult ready = ensureClient();
         if (!ready.succeeded()) {
             return ready;
+        }
+        if (hidl) {
+            return Keymaster4::keyCharacteristics(client, rawKeyBlob, applicationId,
+                                                  applicationData, characteristics);
         }
         GBinderLocalRequest *request = gbinder_client_new_request(client);
         if (!request) {
@@ -1461,6 +1501,21 @@ public:
         const CallResult ready = ensureClient();
         if (!ready.succeeded()) {
             return ready;
+        }
+        if (hidl) {
+            quint64 handle = 0;
+            QVector<Parameter> parametersOut;
+            CallResult result = Keymaster4::begin(client, purpose, rawKeyBlob,
+                    parameters, authToken, &handle, &parametersOut);
+            if (result.succeeded()) {
+                BinderOperation *parsed = new BinderOperation;
+                parsed->client = gbinder_client_ref(client);
+                parsed->challenge = handle;
+                parsed->hidl = true;
+                *operation = parsed;
+                if (outputParameters) *outputParameters = parametersOut;
+            }
+            return result;
         }
         GBinderLocalRequest *request = gbinder_client_new_request(client);
         if (!request) {
@@ -1537,6 +1592,14 @@ public:
             return CallResult(true, KmInvalidOperationHandle,
                               QStringLiteral("Unknown KeyMint operation"));
         }
+        if (operation->hidl) {
+            if (!confirmation.isEmpty() || (transaction != FinishTransaction
+                                           && transaction != UpdateTransaction))
+                return CallResult(true, KmUnimplemented);
+            return Keymaster4::operate(operation->client, operation->challenge,
+                    transaction == FinishTransaction, QVector<Parameter>(), input,
+                    signature, authToken, output);
+        }
         GBinderLocalRequest *request = gbinder_client_new_request(operation->client);
         if (!request) {
             return CallResult(false, KmUnknownError,
@@ -1583,6 +1646,14 @@ public:
         if (!operation || !operation->client) {
             return CallResult(true, KmInvalidOperationHandle);
         }
+        if (operation->hidl) {
+            QVector<Parameter> parameters;
+            parameters << blobParameter(TagAssociatedData, input);
+            QByteArray output;
+            CallResult result = Keymaster4::operate(operation->client, operation->challenge,
+                    false, parameters, QByteArray(), QByteArray(), authToken, &output);
+            return result.succeeded() && !output.isEmpty() ? Keymaster4::malformed() : result;
+        }
         GBinderLocalRequest *request = gbinder_client_new_request(operation->client);
         if (!request) {
             return CallResult(false, KmUnknownError,
@@ -1612,6 +1683,8 @@ public:
         if (!operation || !operation->client) {
             return CallResult(true, KmInvalidOperationHandle);
         }
+        if (operation->hidl)
+            return Keymaster4::abort(operation->client, operation->challenge);
         GBinderLocalRequest *request = gbinder_client_new_request(operation->client);
         if (!request) {
             return CallResult(false, KmUnknownError,
@@ -1678,6 +1751,8 @@ public:
     GBinderServiceManager *serviceManager;
     GBinderRemoteObject *remote;
     GBinderClient *client;
+    GBinderServiceManager *hidlManager;
+    bool hidl;
     quint64 brokerSecureUserId;
     quint64 activeFingerprintAuthenticatorId;
     quint64 nextOperationHandle;
@@ -2090,6 +2165,12 @@ KeyMintBinderClient::CallResult KeyMintBinderClient::deviceLocked(
     const CallResult ready = d->ensureClient();
     if (!ready.succeeded()) {
         return ready;
+    }
+    if (d->hidl) {
+        // Keymaster 4.0 has no deviceLocked transaction. Invalidate
+        // outstanding operations locally and in the TEE.
+        d->clearOperations(true);
+        return CallResult(true, KmOk);
     }
     GBinderLocalRequest *request = gbinder_client_new_request(d->client);
     if (!request) {
