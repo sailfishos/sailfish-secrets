@@ -30,6 +30,7 @@
 
 #define Sailfish_Crypto_CryptoPlugin_IID "org.sailfishos.crypto.CryptoPlugin/1.0"
 #define Sailfish_Crypto_ProviderCapabilitiesExtension_IID "org.sailfishos.crypto.ProviderCapabilitiesExtension/1.0"
+#define Sailfish_Crypto_MasterKeyPluginExtension_IID "org.sailfishos.crypto.MasterKeyPluginExtension/1.0"
 #define Sailfish_Crypto_KeyMintOperationExtension_IID "org.sailfishos.crypto.KeyMintOperationExtension/1.2"
 
 SAILFISH_CRYPTO_API Q_DECLARE_LOGGING_CATEGORY(lcSailfishCryptoPlugin)
@@ -219,6 +220,35 @@ public:
             Sailfish::Crypto::ProviderInfo::Capabilities *capabilities) = 0;
 };
 
+class SAILFISH_CRYPTO_API MasterKeyPluginExtension
+{
+public:
+    virtual ~MasterKeyPluginExtension() {}
+
+    virtual Sailfish::Crypto::Result beginCreateMasterKey(
+            const QByteArray &rootKey,
+            quint32 sailfishUserId,
+            quint64 secureUserId,
+            const QByteArray &identityEpoch,
+            quint64 *operationHandle,
+            QByteArray *operationContext) = 0;
+
+    virtual Sailfish::Crypto::Result finishCreateMasterKey(
+            const QByteArray &operationContext,
+            const QByteArray &serializedHardwareAuthToken,
+            QByteArray *serializedEnvelope) = 0;
+
+    virtual Sailfish::Crypto::Result beginOpenMasterKey(
+            const QByteArray &serializedEnvelope,
+            quint64 *operationHandle,
+            QByteArray *operationContext) = 0;
+
+    virtual Sailfish::Crypto::Result finishOpenMasterKey(
+            const QByteArray &operationContext,
+            const QByteArray &serializedHardwareAuthToken,
+            QByteArray *rootKey) = 0;
+};
+
 class SAILFISH_CRYPTO_API KeyMintOperationExtension
 {
 public:
@@ -263,6 +293,7 @@ public:
 QT_BEGIN_NAMESPACE
 Q_DECLARE_INTERFACE(Sailfish::Crypto::CryptoPlugin, Sailfish_Crypto_CryptoPlugin_IID)
 Q_DECLARE_INTERFACE(Sailfish::Crypto::ProviderCapabilitiesExtension, Sailfish_Crypto_ProviderCapabilitiesExtension_IID)
+Q_DECLARE_INTERFACE(Sailfish::Crypto::MasterKeyPluginExtension, Sailfish_Crypto_MasterKeyPluginExtension_IID)
 Q_DECLARE_INTERFACE(Sailfish::Crypto::KeyMintOperationExtension, Sailfish_Crypto_KeyMintOperationExtension_IID)
 QT_END_NAMESPACE
 

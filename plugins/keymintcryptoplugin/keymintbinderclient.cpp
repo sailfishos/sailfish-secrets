@@ -8,19 +8,37 @@
 
 #include <gbinder.h>
 
+#include <QtCore/QFile>
 #include <QtCore/QHash>
 #include <QtCore/QMutex>
 #include <QtCore/QMutexLocker>
 #include <QtCore/QVector>
 #include <QtCore/QtEndian>
 
+#include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/x509.h>
 
 #include <cstring>
 #include <limits>
+#include <sys/mman.h>
 
 using namespace Sailfish::Crypto::Daemon::Plugins;
+
+struct KeyMintEnvelope
+{
+    quint32 sailfishUserId;
+    quint64 secureUserId;
+    QByteArray identityEpoch;
+    quint32 backendVersion;
+    QByteArray keyBlob;
+    QByteArray nonce;
+    QByteArray ciphertext;
+    QByteArray authenticationTag;
+
+    KeyMintEnvelope()
+        : sailfishUserId(0), secureUserId(0), backendVersion(0) {}
+};
 
 namespace {
 
@@ -32,12 +50,20 @@ const char KeyMintOperationInterface[] =
         "android.hardware.security.keymint.IKeyMintOperation";
 const char BinderDevice[] = "/dev/binder";
 
+const QByteArray EnvelopeMagic("SFSMKEY1", 8);
 const QByteArray OpaqueKeyMagic("SFKMKEY1", 8);
+const QByteArray MasterContextMagic("SFKMCTX1", 8);
 
 const quint32 ProtocolVersion = 1;
+const quint32 BackendVersion = 1;
+const quint32 HidlBackendVersion = 2;
 const quint32 MaximumBlobSize = 1024 * 1024;
 const quint32 MaximumParameters = 1024;
 const quint32 MaximumCertificates = 64;
+const int RootKeySize = 32;
+const int IdentityEpochSize = 16;
+const int GcmNonceSize = 12;
+const int GcmTagSize = 16;
 
 enum KeyMintError {
     KmOk = 0,
@@ -98,6 +124,11 @@ enum AppSupportOperation {
     UpgradeOperation = 13,
     AttestOperation = 14,
     ImportWrappedOperation = 15
+};
+
+enum KeyPurpose {
+    PurposeEncrypt = 0,
+    PurposeDecrypt = 1
 };
 
 enum KeyParameterValueTag {
@@ -512,6 +543,24 @@ bool tokenMatchesIdentity(const HardwareAuthToken &token,
     return false;
 }
 
+bool readRandom(QByteArray *output, int size)
+{
+    QFile random(QStringLiteral("/dev/urandom"));
+    if (!output || size <= 0 || !random.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    *output = random.read(size);
+    return output->size() == size;
+}
+
+void clearSecret(QByteArray *secret)
+{
+    if (secret && !secret->isEmpty()) {
+        OPENSSL_cleanse(secret->data(), secret->size());
+        secret->clear();
+    }
+}
+
 QByteArray extractPublicKey(const QVector<QByteArray> &certificates)
 {
     if (certificates.isEmpty() || certificates.first().isEmpty()) {
@@ -605,6 +654,67 @@ bool parseOpaqueKey(const QByteArray &serialized, OpaqueKey *key)
         return false;
     }
     *key = parsed;
+    return true;
+}
+
+QByteArray authenticatedEnvelopeData(const KeyMintEnvelope &envelope)
+{
+    QByteArray serialized(EnvelopeMagic);
+    appendLittleEndian(&serialized, quint16(1));
+    appendLittleEndian(&serialized, quint16(0));
+    appendLittleEndian(&serialized, envelope.sailfishUserId);
+    appendLittleEndian(&serialized, envelope.secureUserId);
+    appendLittleEndian(&serialized, envelope.backendVersion);
+    appendBlob(&serialized, envelope.identityEpoch);
+    appendBlob(&serialized, envelope.keyBlob);
+    appendBlob(&serialized, envelope.nonce);
+    return serialized;
+}
+
+QByteArray serializeEnvelope(const KeyMintEnvelope &envelope)
+{
+    if (!envelope.sailfishUserId || !envelope.secureUserId
+            || envelope.identityEpoch.size() != IdentityEpochSize
+            || !envelope.backendVersion || envelope.keyBlob.isEmpty()
+            || envelope.nonce.isEmpty() || envelope.nonce.size() > 32
+            || envelope.ciphertext.size() != RootKeySize
+            || envelope.authenticationTag.isEmpty()
+            || envelope.authenticationTag.size() > 32) {
+        return QByteArray();
+    }
+    QByteArray serialized = authenticatedEnvelopeData(envelope);
+    appendBlob(&serialized, envelope.ciphertext);
+    appendBlob(&serialized, envelope.authenticationTag);
+    return serialized.size() <= static_cast<int>(MaximumBlobSize)
+            ? serialized : QByteArray();
+}
+
+bool parseEnvelope(const QByteArray &serialized, KeyMintEnvelope *envelope)
+{
+    if (!envelope || !serialized.startsWith(EnvelopeMagic)
+            || serialized.size() > static_cast<int>(MaximumBlobSize)) {
+        return false;
+    }
+    Cursor cursor(serialized.mid(EnvelopeMagic.size()));
+    quint16 version = 0;
+    quint16 reserved = 0;
+    KeyMintEnvelope parsed;
+    if (!cursor.take(&version) || version != 1
+            || !cursor.take(&reserved) || reserved != 0
+            || !cursor.take(&parsed.sailfishUserId) || !parsed.sailfishUserId
+            || !cursor.take(&parsed.secureUserId) || !parsed.secureUserId
+            || !cursor.take(&parsed.backendVersion) || !parsed.backendVersion
+            || !cursor.takeBlob(&parsed.identityEpoch, IdentityEpochSize)
+            || parsed.identityEpoch.size() != IdentityEpochSize
+            || !cursor.takeBlob(&parsed.keyBlob) || parsed.keyBlob.isEmpty()
+            || !cursor.takeBlob(&parsed.nonce, 32) || parsed.nonce.isEmpty()
+            || !cursor.takeBlob(&parsed.ciphertext, RootKeySize)
+            || parsed.ciphertext.size() != RootKeySize
+            || !cursor.takeBlob(&parsed.authenticationTag, 32)
+            || parsed.authenticationTag.isEmpty() || !cursor.atEnd()) {
+        return false;
+    }
+    *envelope = parsed;
     return true;
 }
 
@@ -807,6 +917,25 @@ void writeHardwareAuthToken(GBinderWriter *writer,
     gbinder_writer_finish_parcelable(&tokenWriter);
 }
 
+bool parseMasterHardwareAuthToken(const QByteArray &serialized,
+                                  HardwareAuthToken *token)
+{
+    Cursor cursor(serialized);
+    HardwareAuthToken parsed;
+    if (!cursor.take(&parsed.version) || parsed.version > 1
+            || !cursor.take(&parsed.challenge)
+            || !cursor.take(&parsed.userId)
+            || !cursor.take(&parsed.authenticatorId)
+            || !cursor.take(&parsed.authenticatorType)
+            || !cursor.take(&parsed.timestamp) || !parsed.timestamp
+            || !cursor.takeBytes(32, &parsed.mac) || !cursor.atEnd()) {
+        return false;
+    }
+    parsed.present = true;
+    *token = parsed;
+    return true;
+}
+
 bool parseAppHardwareAuthToken(Cursor *cursor, HardwareAuthToken *token)
 {
     quint32 present = 0;
@@ -886,6 +1015,16 @@ QByteArray confirmationToken(const QVector<Parameter> &parameters)
     return QByteArray();
 }
 
+QByteArray nonceFromParameters(const QVector<Parameter> &parameters)
+{
+    for (const Parameter &parameter : parameters) {
+        if (parameter.tag == TagNonce && parameter.valueTag == ValueBlob) {
+            return parameter.blob;
+        }
+    }
+    return QByteArray();
+}
+
 #include "keymaster4_p.h"
 
 } // namespace
@@ -916,6 +1055,17 @@ public:
 
         BinderOperation()
             : remote(Q_NULLPTR), client(Q_NULLPTR), challenge(0), hidl(false) {}
+    };
+
+    struct MasterOperation {
+        QByteArray context;
+        QByteArray rootKey;
+        KeyMintEnvelope envelope;
+        BinderOperation *operation;
+        bool create;
+
+        MasterOperation()
+            : operation(Q_NULLPTR), create(false) {}
     };
 
     Private()
@@ -1016,6 +1166,20 @@ public:
         delete operation;
     }
 
+    static void destroyMasterOperation(MasterOperation *operation, bool sendAbort)
+    {
+        if (!operation) {
+            return;
+        }
+        destroyOperation(operation->operation, sendAbort);
+        if (!operation->rootKey.isEmpty()) {
+            OPENSSL_cleanse(operation->rootKey.data(), operation->rootKey.size());
+            ::munlock(operation->rootKey.data(), operation->rootKey.size());
+            operation->rootKey.clear();
+        }
+        delete operation;
+    }
+
     void clearAppOperations(bool sendAbort)
     {
         for (BinderOperation *operation : appOperations) {
@@ -1027,6 +1191,11 @@ public:
     void clearOperations(bool sendAbort = false)
     {
         clearAppOperations(sendAbort);
+        for (MasterOperation *operation : masterOperations) {
+            destroyMasterOperation(operation, sendAbort);
+        }
+        masterOperations.clear();
+        masterChallenges.clear();
     }
 
     CallResult transact(GBinderClient *target,
@@ -1757,6 +1926,8 @@ public:
     quint64 activeFingerprintAuthenticatorId;
     quint64 nextOperationHandle;
     QHash<quint64, BinderOperation *> appOperations;
+    QHash<QByteArray, MasterOperation *> masterOperations;
+    QHash<quint64, QByteArray> masterChallenges;
 };
 
 KeyMintBinderClient::KeyMintBinderClient()
@@ -1767,6 +1938,281 @@ KeyMintBinderClient::KeyMintBinderClient()
 KeyMintBinderClient::~KeyMintBinderClient()
 {
     delete d;
+}
+
+KeyMintBinderClient::CallResult KeyMintBinderClient::beginCreateMasterKey(
+        const QByteArray &rootKey,
+        quint32 sailfishUserId,
+        quint64 secureUserId,
+        const QByteArray &identityEpoch,
+        quint64 *challenge,
+        QByteArray *operationContext)
+{
+    QMutexLocker locker(&d->mutex);
+    if (rootKey.size() != RootKeySize || !sailfishUserId || !secureUserId
+            || identityEpoch.size() != IdentityEpochSize
+            || !challenge || !operationContext) {
+        return CallResult(true, KmInvalidArgument,
+                          QStringLiteral("Invalid Secrets master-key identity"));
+    }
+
+    QVector<Parameter> keyParameters;
+    keyParameters << scalarParameter(TagPurpose, PurposeEncrypt)
+                  << scalarParameter(TagPurpose, PurposeDecrypt)
+                  << scalarParameter(TagAlgorithm, AlgorithmAes)
+                  << scalarParameter(TagKeySize, 256)
+                  << scalarParameter(TagBlockMode, BlockModeGcm)
+                  << scalarParameter(TagPadding, PaddingNone)
+                  << scalarParameter(TagMinMacLength, GcmTagSize * 8)
+                  << scalarParameter(TagUserSecureId, secureUserId)
+                  << scalarParameter(TagUserAuthType, AuthenticatorPassword);
+
+    KeyCreation creation;
+    CallResult result = d->generateKey(keyParameters, &creation);
+    if (!result.succeeded()) {
+        return result;
+    }
+    const QByteArray opaqueKey = serializeOpaqueKey(creation.key);
+    if (opaqueKey.isEmpty()) {
+        d->deleteKey(creation.key.rawBlob);
+        return CallResult(false, KmUnknownError,
+                          QStringLiteral("Unable to serialize KeyMint master key"));
+    }
+
+    QVector<Parameter> beginParameters;
+    beginParameters << scalarParameter(TagBlockMode, BlockModeGcm)
+                    << scalarParameter(TagPadding, PaddingNone)
+                    << scalarParameter(TagMacLength, GcmTagSize * 8);
+    HardwareAuthToken noToken;
+    Private::BinderOperation *binderOperation = Q_NULLPTR;
+    QVector<Parameter> outputParameters;
+    result = d->beginOperation(PurposeEncrypt, creation.key.rawBlob,
+                               beginParameters, noToken,
+                               &binderOperation, &outputParameters);
+    const QByteArray nonce = nonceFromParameters(outputParameters);
+    if (!result.succeeded() || !binderOperation || !binderOperation->challenge
+            || nonce.size() != GcmNonceSize) {
+        Private::destroyOperation(binderOperation, true);
+        d->deleteKey(creation.key.rawBlob);
+        return result.succeeded()
+                ? CallResult(false, KmSecureHardwareCommunicationFailed,
+                             QStringLiteral("KeyMint did not return an authenticated GCM operation"))
+                : result;
+    }
+
+    QByteArray context;
+    if (!readRandom(&context, 24)) {
+        Private::destroyOperation(binderOperation, true);
+        d->deleteKey(creation.key.rawBlob);
+        return CallResult(false, KmUnknownError,
+                          QStringLiteral("Unable to create master-key operation context"));
+    }
+    context.prepend(MasterContextMagic);
+    while (d->masterOperations.contains(context)) {
+        if (!readRandom(&context, 24)) {
+            Private::destroyOperation(binderOperation, true);
+            d->deleteKey(creation.key.rawBlob);
+            return CallResult(false, KmUnknownError,
+                              QStringLiteral("Unable to create unique master-key context"));
+        }
+        context.prepend(MasterContextMagic);
+    }
+    if (d->masterChallenges.contains(binderOperation->challenge)
+            || d->appOperations.contains(binderOperation->challenge)) {
+        Private::destroyOperation(binderOperation, true);
+        d->deleteKey(creation.key.rawBlob);
+        return CallResult(true, KmConcurrentAccessConflict,
+                          QStringLiteral("KeyMint challenge collision"));
+    }
+
+    Private::MasterOperation *master = new Private::MasterOperation;
+    master->context = context;
+    master->rootKey = rootKey;
+    ::mlock(master->rootKey.data(), master->rootKey.size());
+    master->envelope.sailfishUserId = sailfishUserId;
+    master->envelope.secureUserId = secureUserId;
+    master->envelope.identityEpoch = identityEpoch;
+    master->envelope.backendVersion = d->hidl ? HidlBackendVersion : BackendVersion;
+    master->envelope.keyBlob = opaqueKey;
+    master->envelope.nonce = nonce;
+    master->operation = binderOperation;
+    master->create = true;
+    d->masterOperations.insert(context, master);
+    d->masterChallenges.insert(binderOperation->challenge, context);
+    *challenge = binderOperation->challenge;
+    *operationContext = context;
+    return CallResult(true, KmOk);
+}
+
+KeyMintBinderClient::CallResult KeyMintBinderClient::finishCreateMasterKey(
+        const QByteArray &operationContext,
+        const QByteArray &serializedHardwareAuthToken,
+        QByteArray *serializedEnvelope)
+{
+    QMutexLocker locker(&d->mutex);
+    Private::MasterOperation *master = d->masterOperations.value(
+                operationContext, Q_NULLPTR);
+    HardwareAuthToken token;
+    if (!master || !master->create || !serializedEnvelope
+            || !parseMasterHardwareAuthToken(serializedHardwareAuthToken, &token)) {
+        return CallResult(true, KmInvalidArgument,
+                          QStringLiteral("Invalid master-key creation context"));
+    }
+    if (token.challenge != master->operation->challenge
+            || token.userId != master->envelope.secureUserId
+            || token.authenticatorType != AuthenticatorPassword) {
+        return CallResult(true, KmKeyUserNotAuthenticated,
+                          QStringLiteral("Master-key auth token does not match Gatekeeper"));
+    }
+
+    CallResult result = d->updateAad(
+                master->operation, authenticatedEnvelopeData(master->envelope), token);
+    QByteArray encrypted;
+    if (result.succeeded()) {
+        result = d->operationCall(master->operation, FinishTransaction,
+                                  master->rootKey, QByteArray(), token,
+                                  QByteArray(), &encrypted);
+    }
+    if (result.succeeded()
+            && encrypted.size() == RootKeySize + GcmTagSize) {
+        master->envelope.ciphertext = encrypted.left(RootKeySize);
+        master->envelope.authenticationTag = encrypted.right(GcmTagSize);
+        *serializedEnvelope = serializeEnvelope(master->envelope);
+        if (serializedEnvelope->isEmpty()) {
+            result = CallResult(false, KmUnknownError,
+                                QStringLiteral("Unable to serialize master-key envelope"));
+        }
+    } else if (result.succeeded()) {
+        result = CallResult(false, KmSecureHardwareCommunicationFailed,
+                            QStringLiteral("KeyMint returned an invalid GCM ciphertext"));
+    }
+    d->masterOperations.remove(operationContext);
+    d->masterChallenges.remove(master->operation->challenge);
+    if (!result.succeeded()) {
+        OpaqueKey key;
+        if (parseOpaqueKey(master->envelope.keyBlob, &key)) {
+            d->deleteKey(key.rawBlob);
+        }
+    }
+    Private::destroyMasterOperation(master, !result.succeeded());
+    clearSecret(&encrypted);
+    return result;
+}
+
+KeyMintBinderClient::CallResult KeyMintBinderClient::beginOpenMasterKey(
+        const QByteArray &serializedEnvelope,
+        quint64 *challenge,
+        QByteArray *operationContext)
+{
+    QMutexLocker locker(&d->mutex);
+    KeyMintEnvelope envelope;
+    OpaqueKey key;
+    if (!challenge || !operationContext
+            || !parseEnvelope(serializedEnvelope, &envelope)
+            || !parseOpaqueKey(envelope.keyBlob, &key)) {
+        return CallResult(true, KmInvalidKeyBlob,
+                          QStringLiteral("Invalid Secrets master-key envelope"));
+    }
+    const CallResult ready = d->ensureClient();
+    if (!ready.succeeded()) return ready;
+    if (envelope.backendVersion != (d->hidl ? HidlBackendVersion : BackendVersion)) {
+        return CallResult(true, KmInvalidKeyBlob,
+                          QStringLiteral("Master key belongs to a different hardware backend"));
+    }
+    QVector<Parameter> beginParameters;
+    beginParameters << scalarParameter(TagBlockMode, BlockModeGcm)
+                    << scalarParameter(TagPadding, PaddingNone)
+                    << blobParameter(TagNonce, envelope.nonce)
+                    << scalarParameter(TagMacLength,
+                                       envelope.authenticationTag.size() * 8);
+    HardwareAuthToken noToken;
+    Private::BinderOperation *binderOperation = Q_NULLPTR;
+    QVector<Parameter> outputParameters;
+    CallResult result = d->beginOperation(PurposeDecrypt, key.rawBlob,
+                                          beginParameters, noToken,
+                                          &binderOperation, &outputParameters);
+    if (!result.succeeded() || !binderOperation || !binderOperation->challenge) {
+        Private::destroyOperation(binderOperation, true);
+        return result.succeeded()
+                ? CallResult(false, KmSecureHardwareCommunicationFailed,
+                             QStringLiteral("KeyMint did not return an authenticated operation"))
+                : result;
+    }
+
+    QByteArray context;
+    if (!readRandom(&context, 24)) {
+        Private::destroyOperation(binderOperation, true);
+        return CallResult(false, KmUnknownError,
+                          QStringLiteral("Unable to create master-key operation context"));
+    }
+    context.prepend(MasterContextMagic);
+    if (d->masterOperations.contains(context)
+            || d->masterChallenges.contains(binderOperation->challenge)
+            || d->appOperations.contains(binderOperation->challenge)) {
+        Private::destroyOperation(binderOperation, true);
+        return CallResult(true, KmConcurrentAccessConflict,
+                          QStringLiteral("KeyMint operation collision"));
+    }
+    Private::MasterOperation *master = new Private::MasterOperation;
+    master->context = context;
+    master->envelope = envelope;
+    master->operation = binderOperation;
+    master->create = false;
+    d->masterOperations.insert(context, master);
+    d->masterChallenges.insert(binderOperation->challenge, context);
+    *challenge = binderOperation->challenge;
+    *operationContext = context;
+    return CallResult(true, KmOk);
+}
+
+KeyMintBinderClient::CallResult KeyMintBinderClient::finishOpenMasterKey(
+        const QByteArray &operationContext,
+        const QByteArray &serializedHardwareAuthToken,
+        QByteArray *rootKey)
+{
+    QMutexLocker locker(&d->mutex);
+    Private::MasterOperation *master = d->masterOperations.value(
+                operationContext, Q_NULLPTR);
+    HardwareAuthToken token;
+    if (!master || master->create || !rootKey
+            || !parseMasterHardwareAuthToken(serializedHardwareAuthToken, &token)) {
+        return CallResult(true, KmInvalidArgument,
+                          QStringLiteral("Invalid master-key open context"));
+    }
+    if (token.challenge != master->operation->challenge
+            || token.userId != master->envelope.secureUserId
+            || token.authenticatorType != AuthenticatorPassword) {
+        return CallResult(true, KmKeyUserNotAuthenticated,
+                          QStringLiteral("Master-key auth token does not match Gatekeeper"));
+    }
+    CallResult result = d->updateAad(
+                master->operation, authenticatedEnvelopeData(master->envelope), token);
+    QByteArray encrypted = master->envelope.ciphertext
+            + master->envelope.authenticationTag;
+    QByteArray decrypted;
+    if (result.succeeded()) {
+        result = d->operationCall(master->operation, FinishTransaction,
+                                  encrypted, QByteArray(), token,
+                                  QByteArray(), &decrypted);
+    }
+    if (result.succeeded() && decrypted.size() == RootKeySize) {
+        *rootKey = QByteArray(decrypted.constData(), decrypted.size());
+    } else if (result.succeeded()) {
+        result = CallResult(false, KmSecureHardwareCommunicationFailed,
+                            QStringLiteral("KeyMint returned an invalid master key"));
+    }
+    d->masterOperations.remove(operationContext);
+    d->masterChallenges.remove(master->operation->challenge);
+    Private::destroyMasterOperation(master, !result.succeeded());
+    clearSecret(&encrypted);
+    clearSecret(&decrypted);
+    return result;
+}
+
+KeyMintBinderClient::CallResult KeyMintBinderClient::available()
+{
+    QMutexLocker locker(&d->mutex);
+    return d->ensureClient();
 }
 
 KeyMintBinderClient::CallResult KeyMintBinderClient::oneShot(
@@ -2021,9 +2467,11 @@ KeyMintBinderClient::CallResult KeyMintBinderClient::begin(
             if (!d->nextOperationHandle) {
                 d->nextOperationHandle = 0x8000000000000001ULL;
             }
-        } while (!handle || d->appOperations.contains(handle));
+        } while (!handle || d->appOperations.contains(handle)
+                 || d->masterChallenges.contains(handle));
     }
-    if (d->appOperations.contains(handle)) {
+    if (d->appOperations.contains(handle)
+            || d->masterChallenges.contains(handle)) {
         Private::destroyOperation(operation, true);
         return CallResult(true, KmConcurrentAccessConflict,
                           QStringLiteral("KeyMint operation handle collision"));
@@ -2155,6 +2603,14 @@ KeyMintBinderClient::CallResult KeyMintBinderClient::abort(quint64 operationHand
         Private::destroyOperation(operation, false);
         return result;
     }
+    const QByteArray context = d->masterChallenges.take(operationHandle);
+    Private::MasterOperation *master = context.isEmpty()
+            ? Q_NULLPTR : d->masterOperations.take(context);
+    if (master) {
+        const CallResult result = d->abortOperation(master->operation);
+        Private::destroyMasterOperation(master, false);
+        return result;
+    }
     return CallResult(true, KmInvalidOperationHandle);
 }
 
@@ -2167,8 +2623,11 @@ KeyMintBinderClient::CallResult KeyMintBinderClient::deviceLocked(
         return ready;
     }
     if (d->hidl) {
-        // Keymaster 4.0 has no deviceLocked transaction. Invalidate
-        // outstanding operations locally and in the TEE.
+        // Keymaster 4.0 has no deviceLocked transaction. This native adapter
+        // exposes only PIN-bound, per-operation master keys (no auth timeout
+        // or UNLOCKED_DEVICE_REQUIRED keys). Invalidate every outstanding
+        // operation locally and in the TEE; the Secrets controller separately
+        // discards its unlocked master key when the device locks.
         d->clearOperations(true);
         return CallResult(true, KmOk);
     }

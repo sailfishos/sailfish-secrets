@@ -32,6 +32,24 @@ public:
     KeyMintBinderClient();
     ~KeyMintBinderClient();
 
+    CallResult beginCreateMasterKey(const QByteArray &rootKey,
+                                    quint32 sailfishUserId,
+                                    quint64 secureUserId,
+                                    const QByteArray &identityEpoch,
+                                    quint64 *challenge,
+                                    QByteArray *operationContext);
+    CallResult finishCreateMasterKey(const QByteArray &operationContext,
+                                     const QByteArray &serializedHardwareAuthToken,
+                                     QByteArray *serializedEnvelope);
+    CallResult beginOpenMasterKey(const QByteArray &serializedEnvelope,
+                                  quint64 *challenge,
+                                  QByteArray *operationContext);
+    CallResult finishOpenMasterKey(const QByteArray &operationContext,
+                                   const QByteArray &serializedHardwareAuthToken,
+                                   QByteArray *rootKey);
+
+    CallResult available();
+
     CallResult oneShot(quint32 operation,
                        const QByteArray &request,
                        QByteArray *response);
