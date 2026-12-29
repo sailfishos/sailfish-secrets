@@ -8,6 +8,7 @@
 
 #include <gbinder.h>
 
+#include <QtCore/QHash>
 #include <QtCore/QMutex>
 #include <QtCore/QMutexLocker>
 #include <QtCore/QVector>
@@ -27,6 +28,8 @@ const char KeyMintService[] =
         "android.hardware.security.keymint.IKeyMintDevice/default";
 const char KeyMintInterface[] =
         "android.hardware.security.keymint.IKeyMintDevice";
+const char KeyMintOperationInterface[] =
+        "android.hardware.security.keymint.IKeyMintOperation";
 const char BinderDevice[] = "/dev/binder";
 
 const QByteArray OpaqueKeyMagic("SFKMKEY1", 8);
@@ -70,6 +73,13 @@ enum DeviceTransaction {
     EarlyBootEndedTransaction = 12,
     ConvertStorageKeyTransaction = 13,
     GetKeyCharacteristicsTransaction = 14
+};
+
+enum OperationTransaction {
+    UpdateAadTransaction = 1,
+    UpdateTransaction = 2,
+    FinishTransaction = 3,
+    AbortTransaction = 4
 };
 
 enum AppSupportOperation {
@@ -235,6 +245,22 @@ struct Parameter
 
     Parameter()
         : tag(0), valueTag(ValueInvalid), scalar(0) {}
+};
+
+struct HardwareAuthToken
+{
+    bool present;
+    quint32 version;
+    quint64 challenge;
+    quint64 userId;
+    quint64 authenticatorId;
+    quint32 authenticatorType;
+    quint64 timestamp;
+    QByteArray mac;
+
+    HardwareAuthToken()
+        : present(false), version(0), challenge(0), userId(0),
+          authenticatorId(0), authenticatorType(0), timestamp(0) {}
 };
 
 struct OpaqueKey
@@ -458,6 +484,23 @@ bool policyMatchesIdentity(const QVector<Parameter> &parameters,
     }
     return noAuthenticationRequired
             ? !haveSecureUserId : haveSecureUserId && secureUserIdsValid;
+}
+
+bool tokenMatchesIdentity(const HardwareAuthToken &token,
+                          quint64 activeSecureUserId,
+                          quint64 activeFingerprintAuthenticatorId)
+{
+    if (token.userId != activeSecureUserId) {
+        return false;
+    }
+    if (token.authenticatorType == AuthenticatorPassword) {
+        return token.authenticatorId == 0;
+    }
+    if (token.authenticatorType == AuthenticatorFingerprint) {
+        return activeFingerprintAuthenticatorId
+                && token.authenticatorId == activeFingerprintAuthenticatorId;
+    }
+    return false;
 }
 
 QByteArray extractPublicKey(const QVector<QByteArray> &certificates)
@@ -733,6 +776,107 @@ bool readParameters(GBinderReader *reader, QVector<Parameter> *parameters)
     return true;
 }
 
+void writeHardwareAuthToken(GBinderWriter *writer,
+                            const HardwareAuthToken &token)
+{
+    if (!token.present) {
+        gbinder_writer_append_null_parcelable(writer);
+        return;
+    }
+    GBinderWriter tokenWriter;
+    gbinder_writer_start_parcelable(writer, &tokenWriter);
+    gbinder_writer_append_int64(&tokenWriter, token.challenge);
+    gbinder_writer_append_int64(&tokenWriter, token.userId);
+    gbinder_writer_append_int64(&tokenWriter, token.authenticatorId);
+    gbinder_writer_append_int32(&tokenWriter, token.authenticatorType);
+
+    GBinderWriter timestampWriter;
+    gbinder_writer_start_parcelable(&tokenWriter, &timestampWriter);
+    gbinder_writer_append_int64(&timestampWriter, token.timestamp);
+    gbinder_writer_finish_parcelable(&timestampWriter);
+    appendByteArray(&tokenWriter, token.mac);
+    gbinder_writer_finish_parcelable(&tokenWriter);
+}
+
+bool parseAppHardwareAuthToken(Cursor *cursor, HardwareAuthToken *token)
+{
+    quint32 present = 0;
+    HardwareAuthToken parsed;
+    if (!cursor || !token || !cursor->take(&present) || present > 1) {
+        return false;
+    }
+    if (!present) {
+        *token = parsed;
+        return true;
+    }
+    if (!cursor->take(&parsed.version) || parsed.version != 1
+            || !cursor->take(&parsed.challenge)
+            || !cursor->take(&parsed.userId)
+            || !cursor->take(&parsed.authenticatorId)
+            || !cursor->take(&parsed.authenticatorType)
+            || !cursor->take(&parsed.timestamp)
+            || !cursor->takeBlob(&parsed.mac, 32) || parsed.mac.size() != 32) {
+        return false;
+    }
+    parsed.present = true;
+    *token = parsed;
+    return true;
+}
+
+bool emptyVerificationToken(const QByteArray &serialized)
+{
+    if (serialized.isEmpty()) {
+        return true;
+    }
+    Cursor cursor(serialized);
+    quint32 version = 0;
+    quint64 challenge = 0;
+    quint64 timestamp = 0;
+    quint32 securityLevel = 0;
+    QByteArray parametersData;
+    QByteArray mac;
+    QVector<Parameter> parameters;
+    if (!cursor.take(&version) || version != 1
+            || !cursor.take(&challenge) || !cursor.take(&timestamp)
+            || !cursor.take(&securityLevel)
+            || !cursor.takeBlob(&parametersData)
+            || !parseAuthSet(parametersData, &parameters)
+            || !cursor.takeBlob(&mac, 32) || !cursor.atEnd()) {
+        return false;
+    }
+    bool macIsEmpty = true;
+    for (char value : mac) {
+        if (value != 0) {
+            macIsEmpty = false;
+            break;
+        }
+    }
+    return challenge == 0 && timestamp == 0 && securityLevel == 0
+            && parameters.isEmpty()
+            && (mac.isEmpty() || macIsEmpty);
+}
+
+QVector<QByteArray> associatedData(const QVector<Parameter> &parameters)
+{
+    QVector<QByteArray> result;
+    for (const Parameter &parameter : parameters) {
+        if (parameter.tag == TagAssociatedData && parameter.valueTag == ValueBlob) {
+            result.append(parameter.blob);
+        }
+    }
+    return result;
+}
+
+QByteArray confirmationToken(const QVector<Parameter> &parameters)
+{
+    for (const Parameter &parameter : parameters) {
+        if (parameter.tag == TagConfirmationToken && parameter.valueTag == ValueBlob) {
+            return parameter.blob;
+        }
+    }
+    return QByteArray();
+}
+
 } // namespace
 
 KeyMintBinderClient::CallResult::CallResult(
@@ -753,18 +897,29 @@ bool KeyMintBinderClient::CallResult::succeeded() const
 class KeyMintBinderClient::Private
 {
 public:
+    struct BinderOperation {
+        GBinderRemoteObject *remote;
+        GBinderClient *client;
+        quint64 challenge;
+
+        BinderOperation()
+            : remote(Q_NULLPTR), client(Q_NULLPTR), challenge(0) {}
+    };
+
     Private()
         : serviceManager(Q_NULLPTR)
         , remote(Q_NULLPTR)
         , client(Q_NULLPTR)
         , brokerSecureUserId(0)
         , activeFingerprintAuthenticatorId(0)
+        , nextOperationHandle(0x8000000000000001ULL)
     {
     }
 
     ~Private()
     {
         QMutexLocker locker(&mutex);
+        clearOperations();
         clearService();
         if (serviceManager) {
             gbinder_servicemanager_unref(serviceManager);
@@ -776,6 +931,7 @@ public:
         if (client && remote && !gbinder_remote_object_is_dead(remote)) {
             return CallResult(true, KmOk);
         }
+        clearOperations();
         clearService();
         if (!serviceManager) {
             serviceManager = gbinder_servicemanager_new(BinderDevice);
@@ -808,6 +964,45 @@ public:
             gbinder_remote_object_unref(remote);
             remote = Q_NULLPTR;
         }
+    }
+
+    static void destroyOperation(BinderOperation *operation, bool sendAbort)
+    {
+        if (!operation) {
+            return;
+        }
+        if (sendAbort && operation->client) {
+            GBinderLocalRequest *request = gbinder_client_new_request(operation->client);
+            if (request) {
+                int status = 0;
+                GBinderRemoteReply *reply = gbinder_client_transact_sync_reply(
+                            operation->client, AbortTransaction, request, &status);
+                if (reply) {
+                    gbinder_remote_reply_unref(reply);
+                }
+                gbinder_local_request_unref(request);
+            }
+        }
+        if (operation->client) {
+            gbinder_client_unref(operation->client);
+        }
+        if (operation->remote) {
+            gbinder_remote_object_unref(operation->remote);
+        }
+        delete operation;
+    }
+
+    void clearAppOperations(bool sendAbort)
+    {
+        for (BinderOperation *operation : appOperations) {
+            destroyOperation(operation, sendAbort);
+        }
+        appOperations.clear();
+    }
+
+    void clearOperations(bool sendAbort = false)
+    {
+        clearAppOperations(sendAbort);
     }
 
     CallResult transact(GBinderClient *target,
@@ -1256,6 +1451,186 @@ public:
         return result;
     }
 
+    CallResult beginOperation(qint32 purpose,
+                              const QByteArray &rawKeyBlob,
+                              const QVector<Parameter> &parameters,
+                              const HardwareAuthToken &authToken,
+                              BinderOperation **operation,
+                              QVector<Parameter> *outputParameters)
+    {
+        const CallResult ready = ensureClient();
+        if (!ready.succeeded()) {
+            return ready;
+        }
+        GBinderLocalRequest *request = gbinder_client_new_request(client);
+        if (!request) {
+            return CallResult(false, KmUnknownError,
+                              QStringLiteral("Unable to allocate begin request"));
+        }
+        GBinderWriter writer;
+        gbinder_local_request_init_writer(request, &writer);
+        gbinder_writer_append_int32(&writer, purpose);
+        appendByteArray(&writer, rawKeyBlob);
+        writeParameters(&writer, parameters);
+        writeHardwareAuthToken(&writer, authToken);
+
+        GBinderRemoteReply *reply = Q_NULLPTR;
+        GBinderReader reader;
+        CallResult result = transact(client, BeginTransaction, request, &reply, &reader);
+        BinderOperation *parsed = Q_NULLPTR;
+        if (result.succeeded()) {
+            gsize beginEnd = 0;
+            bool nonNull = false;
+            guint64 challenge = 0;
+            QVector<Parameter> params;
+            GBinderRemoteObject *operationRemote = Q_NULLPTR;
+            if (!startParcelable(&reader, &beginEnd, &nonNull)
+                    || !nonNull
+                    || !gbinder_reader_read_uint64(&reader, &challenge)
+                    || !readParameters(&reader, &params)
+                    || !(operationRemote = gbinder_reader_read_object(&reader))
+                    || !finishParcelable(&reader, beginEnd)
+                    || !gbinder_reader_at_end(&reader)) {
+                if (operationRemote) {
+                    gbinder_remote_object_unref(operationRemote);
+                }
+                result = parseFailure(QStringLiteral("begin"));
+            } else {
+                GBinderClient *operationClient = gbinder_client_new(
+                            operationRemote, KeyMintOperationInterface);
+                if (!operationClient) {
+                    gbinder_remote_object_unref(operationRemote);
+                    result = CallResult(false, KmSecureHardwareCommunicationFailed,
+                                        QStringLiteral("Unable to create KeyMint operation client"));
+                } else {
+                    parsed = new BinderOperation;
+                    parsed->remote = operationRemote;
+                    parsed->client = operationClient;
+                    parsed->challenge = challenge;
+                    if (outputParameters) {
+                        *outputParameters = params;
+                    }
+                }
+            }
+        }
+        if (reply) {
+            gbinder_remote_reply_unref(reply);
+        }
+        gbinder_local_request_unref(request);
+        if (result.succeeded()) {
+            *operation = parsed;
+        } else {
+            destroyOperation(parsed, true);
+        }
+        return result;
+    }
+
+    CallResult operationCall(BinderOperation *operation,
+                             quint32 transaction,
+                             const QByteArray &input,
+                             const QByteArray &signature,
+                             const HardwareAuthToken &authToken,
+                             const QByteArray &confirmation,
+                             QByteArray *output)
+    {
+        if (!operation || !operation->client) {
+            return CallResult(true, KmInvalidOperationHandle,
+                              QStringLiteral("Unknown KeyMint operation"));
+        }
+        GBinderLocalRequest *request = gbinder_client_new_request(operation->client);
+        if (!request) {
+            return CallResult(false, KmUnknownError,
+                              QStringLiteral("Unable to allocate operation request"));
+        }
+        GBinderWriter writer;
+        gbinder_local_request_init_writer(request, &writer);
+        appendByteArray(&writer, input);
+        if (transaction == FinishTransaction) {
+            appendByteArray(&writer, signature);
+            writeHardwareAuthToken(&writer, authToken);
+            gbinder_writer_append_null_parcelable(&writer);
+            if (confirmation.isNull()) {
+                appendNullByteArray(&writer);
+            } else {
+                appendByteArray(&writer, confirmation);
+            }
+        } else {
+            writeHardwareAuthToken(&writer, authToken);
+            gbinder_writer_append_null_parcelable(&writer);
+        }
+        GBinderRemoteReply *reply = Q_NULLPTR;
+        GBinderReader reader;
+        CallResult result = transact(operation->client, transaction,
+                                     request, &reply, &reader);
+        if (result.succeeded()
+                && (!output || !readByteArray(&reader, output)
+                    || !gbinder_reader_at_end(&reader))) {
+            result = parseFailure(transaction == UpdateTransaction
+                                  ? QStringLiteral("update")
+                                  : QStringLiteral("finish"));
+        }
+        if (reply) {
+            gbinder_remote_reply_unref(reply);
+        }
+        gbinder_local_request_unref(request);
+        return result;
+    }
+
+    CallResult updateAad(BinderOperation *operation,
+                         const QByteArray &input,
+                         const HardwareAuthToken &authToken)
+    {
+        if (!operation || !operation->client) {
+            return CallResult(true, KmInvalidOperationHandle);
+        }
+        GBinderLocalRequest *request = gbinder_client_new_request(operation->client);
+        if (!request) {
+            return CallResult(false, KmUnknownError,
+                              QStringLiteral("Unable to allocate updateAad request"));
+        }
+        GBinderWriter writer;
+        gbinder_local_request_init_writer(request, &writer);
+        appendByteArray(&writer, input);
+        writeHardwareAuthToken(&writer, authToken);
+        gbinder_writer_append_null_parcelable(&writer);
+        GBinderRemoteReply *reply = Q_NULLPTR;
+        GBinderReader reader;
+        CallResult result = transact(operation->client, UpdateAadTransaction,
+                                     request, &reply, &reader);
+        if (result.succeeded() && !gbinder_reader_at_end(&reader)) {
+            result = parseFailure(QStringLiteral("updateAad"));
+        }
+        if (reply) {
+            gbinder_remote_reply_unref(reply);
+        }
+        gbinder_local_request_unref(request);
+        return result;
+    }
+
+    CallResult abortOperation(BinderOperation *operation)
+    {
+        if (!operation || !operation->client) {
+            return CallResult(true, KmInvalidOperationHandle);
+        }
+        GBinderLocalRequest *request = gbinder_client_new_request(operation->client);
+        if (!request) {
+            return CallResult(false, KmUnknownError,
+                              QStringLiteral("Unable to allocate abort request"));
+        }
+        GBinderRemoteReply *reply = Q_NULLPTR;
+        GBinderReader reader;
+        CallResult result = transact(operation->client, AbortTransaction,
+                                     request, &reply, &reader);
+        if (result.succeeded() && !gbinder_reader_at_end(&reader)) {
+            result = parseFailure(QStringLiteral("abort"));
+        }
+        if (reply) {
+            gbinder_remote_reply_unref(reply);
+        }
+        gbinder_local_request_unref(request);
+        return result;
+    }
+
     CallResult validatePolicy(const QVector<Parameter> &parameters) const
     {
         // Unauthenticated native keys do not depend on a broker identity.
@@ -1276,12 +1651,37 @@ public:
         return CallResult(true, KmOk);
     }
 
+    CallResult validateToken(const HardwareAuthToken &token,
+                             quint64 expectedChallenge = 0) const
+    {
+        if (!token.present) {
+            return CallResult(true, KmOk);
+        }
+        if (!brokerSecureUserId) {
+            return CallResult(true, KmNotConfigured,
+                              QStringLiteral("No active Sailfish Gatekeeper identity"));
+        }
+        if (!token.timestamp || token.mac.size() != 32
+                || !tokenMatchesIdentity(token, brokerSecureUserId,
+                                         activeFingerprintAuthenticatorId)) {
+            return CallResult(true, KmKeyUserNotAuthenticated,
+                              QStringLiteral("Invalid Sailfish hardware auth token"));
+        }
+        if (expectedChallenge && token.challenge != expectedChallenge) {
+            return CallResult(true, KmKeyUserNotAuthenticated,
+                              QStringLiteral("Hardware auth token has the wrong challenge"));
+        }
+        return CallResult(true, KmOk);
+    }
+
     QMutex mutex;
     GBinderServiceManager *serviceManager;
     GBinderRemoteObject *remote;
     GBinderClient *client;
     quint64 brokerSecureUserId;
     quint64 activeFingerprintAuthenticatorId;
+    quint64 nextOperationHandle;
+    QHash<quint64, BinderOperation *> appOperations;
 };
 
 KeyMintBinderClient::KeyMintBinderClient()
@@ -1507,6 +1907,182 @@ KeyMintBinderClient::CallResult KeyMintBinderClient::oneShot(
     return CallResult(true, KmUnimplemented);
 }
 
+KeyMintBinderClient::CallResult KeyMintBinderClient::begin(
+        const QByteArray &request,
+        quint64 *operationHandle,
+        QByteArray *response)
+{
+    QMutexLocker locker(&d->mutex);
+    Cursor cursor(request);
+    quint32 purpose = 0;
+    QByteArray opaqueData;
+    QByteArray serializedParameters;
+    OpaqueKey key;
+    QVector<Parameter> parameters;
+    HardwareAuthToken token;
+    if (!operationHandle || !response || !cursor.take(&purpose)
+            || !cursor.takeBlob(&opaqueData)
+            || !cursor.takeBlob(&serializedParameters)
+            || !parseAppHardwareAuthToken(&cursor, &token) || !cursor.atEnd()
+            || !parseOpaqueKey(opaqueData, &key)
+            || !parseAuthSet(serializedParameters, &parameters)) {
+        return CallResult(true, KmInvalidArgument);
+    }
+    CallResult result = d->validateToken(token);
+    if (!result.succeeded()) {
+        return result;
+    }
+    Private::BinderOperation *operation = Q_NULLPTR;
+    QVector<Parameter> outputParameters;
+    result = d->beginOperation(purpose, key.rawBlob, parameters, token,
+                               &operation, &outputParameters);
+    if (!result.succeeded()) {
+        return result;
+    }
+    quint64 handle = operation->challenge;
+    if (!handle) {
+        do {
+            handle = d->nextOperationHandle++;
+            if (!d->nextOperationHandle) {
+                d->nextOperationHandle = 0x8000000000000001ULL;
+            }
+        } while (!handle || d->appOperations.contains(handle));
+    }
+    if (d->appOperations.contains(handle)) {
+        Private::destroyOperation(operation, true);
+        return CallResult(true, KmConcurrentAccessConflict,
+                          QStringLiteral("KeyMint operation handle collision"));
+    }
+    d->appOperations.insert(handle, operation);
+    *operationHandle = handle;
+    *response = serializeAuthSet(outputParameters);
+    if (response->isEmpty()) {
+        d->appOperations.remove(handle);
+        Private::destroyOperation(operation, true);
+        return CallResult(false, KmUnknownError,
+                          QStringLiteral("Unable to serialize begin parameters"));
+    }
+    return CallResult(true, KmOk);
+}
+
+KeyMintBinderClient::CallResult KeyMintBinderClient::update(
+        quint64 operationHandle,
+        const QByteArray &request,
+        QByteArray *response)
+{
+    QMutexLocker locker(&d->mutex);
+    Private::BinderOperation *operation = d->appOperations.value(
+                operationHandle, Q_NULLPTR);
+    if (!operation || !response) {
+        return CallResult(true, KmInvalidOperationHandle);
+    }
+    Cursor cursor(request);
+    QByteArray serializedParameters;
+    QByteArray input;
+    QByteArray serializedVerificationToken;
+    QVector<Parameter> parameters;
+    HardwareAuthToken token;
+    if (!cursor.takeBlob(&serializedParameters) || !cursor.takeBlob(&input)
+            || !parseAppHardwareAuthToken(&cursor, &token)
+            || !cursor.takeBlob(&serializedVerificationToken) || !cursor.atEnd()
+            || !parseAuthSet(serializedParameters, &parameters)
+            || !emptyVerificationToken(serializedVerificationToken)) {
+        return CallResult(true, KmInvalidArgument);
+    }
+    CallResult result = d->validateToken(token, token.present
+                                         ? operation->challenge : 0);
+    if (!result.succeeded()) {
+        return result;
+    }
+    for (const QByteArray &aad : associatedData(parameters)) {
+        result = d->updateAad(operation, aad, token);
+        if (!result.succeeded()) {
+            return result;
+        }
+    }
+    QByteArray output;
+    if (!input.isEmpty()) {
+        result = d->operationCall(operation, UpdateTransaction,
+                                  input, QByteArray(), token,
+                                  QByteArray(), &output);
+    }
+    if (!result.succeeded()) {
+        return result;
+    }
+    response->clear();
+    appendLittleEndian(response, quint32(input.size()));
+    appendBlob(response, serializeAuthSet(QVector<Parameter>()));
+    appendBlob(response, output);
+    return CallResult(true, KmOk);
+}
+
+KeyMintBinderClient::CallResult KeyMintBinderClient::finish(
+        quint64 operationHandle,
+        const QByteArray &request,
+        QByteArray *response)
+{
+    QMutexLocker locker(&d->mutex);
+    Private::BinderOperation *operation = d->appOperations.value(
+                operationHandle, Q_NULLPTR);
+    if (!operation || !response) {
+        return CallResult(true, KmInvalidOperationHandle);
+    }
+    Cursor cursor(request);
+    QByteArray serializedParameters;
+    QByteArray input;
+    QByteArray signature;
+    QByteArray serializedVerificationToken;
+    QVector<Parameter> parameters;
+    HardwareAuthToken token;
+    if (!cursor.takeBlob(&serializedParameters) || !cursor.takeBlob(&input)
+            || !cursor.takeBlob(&signature)
+            || !parseAppHardwareAuthToken(&cursor, &token)
+            || !cursor.takeBlob(&serializedVerificationToken) || !cursor.atEnd()
+            || !parseAuthSet(serializedParameters, &parameters)
+            || !emptyVerificationToken(serializedVerificationToken)) {
+        return CallResult(true, KmInvalidArgument);
+    }
+    CallResult result = d->validateToken(token, token.present
+                                         ? operation->challenge : 0);
+    if (!result.succeeded()) {
+        return result;
+    }
+    for (const QByteArray &aad : associatedData(parameters)) {
+        result = d->updateAad(operation, aad, token);
+        if (!result.succeeded()) {
+            return result;
+        }
+    }
+    QByteArray confirmation = confirmationToken(parameters);
+    if (confirmation.isEmpty()) {
+        confirmation = QByteArray();
+    }
+    QByteArray output;
+    result = d->operationCall(operation, FinishTransaction,
+                              input, signature, token, confirmation, &output);
+    if (!result.succeeded()) {
+        return result;
+    }
+    d->appOperations.remove(operationHandle);
+    Private::destroyOperation(operation, false);
+    response->clear();
+    appendBlob(response, serializeAuthSet(QVector<Parameter>()));
+    appendBlob(response, output);
+    return CallResult(true, KmOk);
+}
+
+KeyMintBinderClient::CallResult KeyMintBinderClient::abort(quint64 operationHandle)
+{
+    QMutexLocker locker(&d->mutex);
+    Private::BinderOperation *operation = d->appOperations.take(operationHandle);
+    if (operation) {
+        const CallResult result = d->abortOperation(operation);
+        Private::destroyOperation(operation, false);
+        return result;
+    }
+    return CallResult(true, KmInvalidOperationHandle);
+}
+
 KeyMintBinderClient::CallResult KeyMintBinderClient::deviceLocked(
         bool passwordOnly)
 {
@@ -1554,6 +2130,7 @@ KeyMintBinderClient::CallResult KeyMintBinderClient::setAuthenticationState(
     if (d->brokerSecureUserId != secureUserId
             || d->activeFingerprintAuthenticatorId
                     != fingerprintAuthenticatorId) {
+        d->clearAppOperations(true);
         d->brokerSecureUserId = secureUserId;
         d->activeFingerprintAuthenticatorId = fingerprintAuthenticatorId;
     }

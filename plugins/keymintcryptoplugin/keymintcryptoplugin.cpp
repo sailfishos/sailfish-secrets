@@ -12,14 +12,8 @@ using namespace Sailfish::Crypto::Daemon::Plugins;
 
 namespace {
 
-Result notSupported(qint32 *error = Q_NULLPTR, QByteArray *response = Q_NULLPTR)
+Result notSupported()
 {
-    if (error) {
-        *error = -100;
-    }
-    if (response) {
-        response->clear();
-    }
     return Result(Result::OperationNotSupportedError,
                   QStringLiteral("Operation is not exposed by the KeyMint plugin"));
 }
@@ -141,30 +135,40 @@ Result KeyMintCryptoPlugin::keyMintOneShot(
 }
 
 Result KeyMintCryptoPlugin::keyMintBegin(
-        const QByteArray &, qint32 *keyMintError,
-        quint64 *operationHandle, QByteArray *response)
+        const QByteArray &request,
+        qint32 *keyMintError,
+        quint64 *operationHandle,
+        QByteArray *response)
 {
-    if (operationHandle) {
-        *operationHandle = 0;
-    }
-    return notSupported(keyMintError, response);
+    return keyMintResult(m_client->begin(request, operationHandle, response),
+                         keyMintError);
 }
 
 Result KeyMintCryptoPlugin::keyMintUpdate(
-        quint64, const QByteArray &, qint32 *keyMintError, QByteArray *response)
+        quint64 operationHandle,
+        const QByteArray &request,
+        qint32 *keyMintError,
+        QByteArray *response)
 {
-    return notSupported(keyMintError, response);
+    return keyMintResult(m_client->update(operationHandle, request, response),
+                         keyMintError);
 }
 
 Result KeyMintCryptoPlugin::keyMintFinish(
-        quint64, const QByteArray &, qint32 *keyMintError, QByteArray *response)
+        quint64 operationHandle,
+        const QByteArray &request,
+        qint32 *keyMintError,
+        QByteArray *response)
 {
-    return notSupported(keyMintError, response);
+    return keyMintResult(m_client->finish(operationHandle, request, response),
+                         keyMintError);
 }
 
-Result KeyMintCryptoPlugin::keyMintAbort(quint64, qint32 *keyMintError)
+Result KeyMintCryptoPlugin::keyMintAbort(
+        quint64 operationHandle,
+        qint32 *keyMintError)
 {
-    return notSupported(keyMintError);
+    return keyMintResult(m_client->abort(operationHandle), keyMintError);
 }
 
 Result KeyMintCryptoPlugin::keyMintDeviceLocked(
