@@ -4508,6 +4508,11 @@ Daemon::ApiImpl::RequestProcessor::modifyLockCode(
         SecretManager::UserInteractionMode userInteractionMode,
         const QString &interactionServiceAddress)
 {
+    if (lockCodeTargetType == LockCodeRequest::MetadataDatabase
+            && m_requestQueue->keyMintManaged()) {
+        return Result(Result::OperationNotSupportedError,
+                      QLatin1String("The Secrets master key follows the Sailfish device lock"));
+    }
     // TODO: perform access control request to see if the application has permission to modify plugin locks.
     const bool applicationIsPlatformApplication = m_appPermissions->applicationIsPlatformApplication(callerPid);
     const QString callerApplicationId = applicationIsPlatformApplication
@@ -4616,6 +4621,11 @@ Daemon::ApiImpl::RequestProcessor::modifyLockCodeWithLockCode(
         const QString &interactionServiceAddress,
         const QByteArray &oldLockCode)
 {
+    if (lockCodeTargetType == LockCodeRequest::MetadataDatabase
+            && m_requestQueue->keyMintManaged()) {
+        return Result(Result::OperationNotSupportedError,
+                      QLatin1String("The Secrets master key follows the Sailfish device lock"));
+    }
     // TODO: access control, check the application is allowed to modify plugin locks.
     const bool applicationIsPlatformApplication = m_appPermissions->applicationIsPlatformApplication(callerPid);
     const QString callerApplicationId = applicationIsPlatformApplication
@@ -4699,6 +4709,11 @@ Daemon::ApiImpl::RequestProcessor::modifyLockCodeWithLockCodes(
         const QByteArray &oldLockCode,
         const QByteArray &newLockCode)
 {
+    if (lockCodeTargetType == LockCodeRequest::MetadataDatabase
+            && m_requestQueue->keyMintManaged()) {
+        return Result(Result::OperationNotSupportedError,
+                      QLatin1String("The Secrets master key follows the Sailfish device lock"));
+    }
     // TODO: support secret/collection flows
     Q_UNUSED(callerPid);
     Q_UNUSED(requestId);
@@ -4822,6 +4837,11 @@ Daemon::ApiImpl::RequestProcessor::provideLockCode(
         SecretManager::UserInteractionMode userInteractionMode,
         const QString &interactionServiceAddress)
 {
+    if (lockCodeTargetType == LockCodeRequest::MetadataDatabase
+            && m_requestQueue->keyMintManaged()) {
+        return Result(Result::OperationNotSupportedError,
+                      QLatin1String("Use the Sailfish device-lock authentication prompt"));
+    }
     // TODO: perform access control request to see if the application has permission to access secure storage data.
     const bool applicationIsPlatformApplication = m_appPermissions->applicationIsPlatformApplication(callerPid);
     const QString callerApplicationId = applicationIsPlatformApplication
@@ -4963,6 +4983,11 @@ Daemon::ApiImpl::RequestProcessor::provideLockCodeWithLockCode(
         const QString &interactionServiceAddress,
         const QByteArray &lockCode)
 {
+    if (lockCodeTargetType == LockCodeRequest::MetadataDatabase
+            && m_requestQueue->keyMintManaged()) {
+        return Result(Result::OperationNotSupportedError,
+                      QLatin1String("Secrets does not accept the Sailfish security code"));
+    }
     // TODO: support the secret/collection flows.
     Q_UNUSED(callerPid);
     Q_UNUSED(requestId);
