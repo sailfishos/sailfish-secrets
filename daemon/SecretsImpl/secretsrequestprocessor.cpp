@@ -85,6 +85,37 @@ namespace {
         return authPluginName;
     }
 
+    QString ownerApplicationId(
+            Sailfish::Secrets::Daemon::ApiImpl::ApplicationPermissions *permissions,
+            pid_t callerPid,
+            bool callerIsPlatformApplication,
+            SecretManager::AccessControlMode accessControlMode)
+    {
+        if (accessControlMode == SecretManager::ExactApplicationOwnerMode) {
+            return permissions->exactApplicationId(callerPid);
+        }
+        return callerIsPlatformApplication
+                ? permissions->platformApplicationId()
+                : permissions->applicationId(callerPid);
+    }
+
+    bool ownerOnlyAccessDenied(
+            Sailfish::Secrets::Daemon::ApiImpl::ApplicationPermissions *permissions,
+            pid_t callerPid,
+            const QString &storedOwnerApplicationId,
+            const QString &callerApplicationId,
+            SecretManager::AccessControlMode accessControlMode)
+    {
+        if (accessControlMode == SecretManager::ExactApplicationOwnerMode) {
+            QString legacyOwner;
+            const QString exactId = permissions->exactApplicationId(callerPid, &legacyOwner);
+            return exactId.isEmpty() || storedOwnerApplicationId.isEmpty()
+                    || (storedOwnerApplicationId != exactId && storedOwnerApplicationId != legacyOwner);
+        }
+        return accessControlMode == SecretManager::OwnerOnlyMode
+                && (callerApplicationId.isEmpty() || storedOwnerApplicationId != callerApplicationId);
+    }
+
     inline HealthCheckRequest::Health dataProtectorStatusToHealth(::Sailfish::Secrets::Daemon::ApiImpl::DataProtector::Status status)
     {
         switch (status) {
@@ -335,6 +366,11 @@ Daemon::ApiImpl::RequestProcessor::createDeviceLockCollection(
         SecretManager::DeviceLockUnlockSemantic unlockSemantic,
         SecretManager::AccessControlMode accessControlMode)
 {
+    if (unlockSemantic == SecretManager::DeviceLockAccessRelock) {
+        return Result(Result::OperationNotSupportedError,
+                      QStringLiteral("Fresh authentication is supported only for standalone secrets"));
+    }
+
     Q_UNUSED(requestId); // the request would only be asynchronous if we needed to perform the access control request, so until then it's always synchronous.
 
     if (collectionName.compare(QStringLiteral("standalone"), Qt::CaseInsensitive) == 0) {
@@ -353,9 +389,14 @@ Daemon::ApiImpl::RequestProcessor::createDeviceLockCollection(
 
     // TODO: perform access control request to see if the application has permission to write secure storage data.
     const bool applicationIsPlatformApplication = m_appPermissions->applicationIsPlatformApplication(callerPid);
-    const QString callerApplicationId = applicationIsPlatformApplication
-                ? m_appPermissions->platformApplicationId()
-                : m_appPermissions->applicationId(callerPid);
+    const QString callerApplicationId = ownerApplicationId(
+                m_appPermissions, callerPid, applicationIsPlatformApplication, accessControlMode);
+    if ((accessControlMode == SecretManager::ExactApplicationOwnerMode
+            || accessControlMode == SecretManager::OwnerOnlyMode)
+            && callerApplicationId.isEmpty()) {
+        return Result(Result::InvalidApplicationIdError,
+                      QLatin1String("Unable to determine the caller identity"));
+    }
 
     CollectionMetadata metadata;
     metadata.collectionName = collectionName;
@@ -450,9 +491,14 @@ Daemon::ApiImpl::RequestProcessor::createCustomLockCollection(
 
     // TODO: perform access control request to see if the application has permission to write secure storage data.
     const bool applicationIsPlatformApplication = m_appPermissions->applicationIsPlatformApplication(callerPid);
-    const QString callerApplicationId = applicationIsPlatformApplication
-                ? m_appPermissions->platformApplicationId()
-                : m_appPermissions->applicationId(callerPid);
+    const QString callerApplicationId = ownerApplicationId(
+                m_appPermissions, callerPid, applicationIsPlatformApplication, accessControlMode);
+    if ((accessControlMode == SecretManager::ExactApplicationOwnerMode
+            || accessControlMode == SecretManager::OwnerOnlyMode)
+            && callerApplicationId.isEmpty()) {
+        return Result(Result::InvalidApplicationIdError,
+                      QLatin1String("Unable to determine the caller identity"));
+    }
 
     // perform the user input flow required to get the input key data which will be used
     // to encrypt the data in this collection.
@@ -576,9 +622,17 @@ Daemon::ApiImpl::RequestProcessor::createCustomLockCollectionWithEncryptionKey(
 
     // TODO: perform access control request to see if the application has permission to write secure storage data.
     const bool applicationIsPlatformApplication = m_appPermissions->applicationIsPlatformApplication(callerPid);
-    const QString callerApplicationId = applicationIsPlatformApplication
-                ? m_appPermissions->platformApplicationId()
-                : m_appPermissions->applicationId(callerPid);
+    const QString callerApplicationId = ownerApplicationId(
+                m_appPermissions, callerPid, applicationIsPlatformApplication, accessControlMode);
+    if ((accessControlMode == SecretManager::ExactApplicationOwnerMode
+            || accessControlMode == SecretManager::OwnerOnlyMode)
+            && callerApplicationId.isEmpty()) {
+        const Result result(Result::InvalidApplicationIdError,
+                            QLatin1String("Unable to determine the caller identity"));
+        m_requestQueue->requestFinished(requestId,
+                                        QVariantList() << QVariant::fromValue<Result>(result));
+        return;
+    }
 
     CollectionMetadata metadata;
     metadata.collectionName = collectionName;
@@ -718,8 +772,10 @@ Daemon::ApiImpl::RequestProcessor::deleteCollectionWithMetadata(
         // TODO: perform access control request, to ask for permission to set the secret in the collection.
         return Result(Result::OperationNotSupportedError,
                       QLatin1String("Access control requests are not currently supported. TODO!"));
-    } else if (collectionMetadata.accessControlMode == SecretManager::OwnerOnlyMode
-               && collectionMetadata.ownerApplicationId != callerApplicationId) {
+    } else if (ownerOnlyAccessDenied(m_appPermissions, callerPid,
+                                     collectionMetadata.ownerApplicationId,
+                                     callerApplicationId,
+                                     collectionMetadata.accessControlMode)) {
         return Result(Result::PermissionsError,
                       QString::fromLatin1("Collection %1 is owned by a different application")
                       .arg(collectionName));
@@ -1065,8 +1121,10 @@ Daemon::ApiImpl::RequestProcessor::storedKeyIdentifiersWithMetadata(
         // TODO: perform access control request, to ask for permission to set the secret in the collection.
         return Result(Result::OperationNotSupportedError,
                       QLatin1String("Access control requests are not currently supported. TODO!"));
-    } else if (collectionMetadata.accessControlMode == SecretManager::OwnerOnlyMode
-               && collectionMetadata.ownerApplicationId != callerApplicationId) {
+    } else if (ownerOnlyAccessDenied(m_appPermissions, callerPid,
+                                     collectionMetadata.ownerApplicationId,
+                                     callerApplicationId,
+                                     collectionMetadata.accessControlMode)) {
         return Result(Result::PermissionsError,
                       QString::fromLatin1("Collection %1 is owned by a different application")
                       .arg(collectionName));
@@ -1461,8 +1519,10 @@ Daemon::ApiImpl::RequestProcessor::setCollectionSecretWithMetadata(
         // TODO: perform access control request, to ask for permission to set the secret in the collection.
         return Result(Result::OperationNotSupportedError,
                       QLatin1String("Access control requests are not currently supported. TODO!"));
-    } else if (collectionMetadata.accessControlMode == SecretManager::OwnerOnlyMode
-               && collectionMetadata.ownerApplicationId != callerApplicationId) {
+    } else if (ownerOnlyAccessDenied(m_appPermissions, callerPid,
+                                     collectionMetadata.ownerApplicationId,
+                                     callerApplicationId,
+                                     collectionMetadata.accessControlMode)) {
         return Result(Result::PermissionsError,
                       QString::fromLatin1("Collection %1 in plugin %2 is owned by a different application")
                       .arg(secret.identifier().collectionName(), secret.identifier().storagePluginName()));
@@ -1909,6 +1969,14 @@ Daemon::ApiImpl::RequestProcessor::setStandaloneDeviceLockSecret(
         SecretManager::UserInteractionMode userInteractionMode,
         const QString &interactionServiceAddress)
 {
+    if (unlockSemantic == SecretManager::DeviceLockAccessRelock
+            && (accessControlMode != SecretManager::ExactApplicationOwnerMode
+                || !m_authenticationPlugins.contains(QStringLiteral(
+                    "org.sailfishos.secrets.plugin.authentication.deviceauth")))) {
+        return Result(Result::OperationNotSupportedError,
+                      QStringLiteral("Fresh authentication requires exact ownership and the device authentication plugin"));
+    }
+
     // TODO: Access Control requests to see if the application is permitted to set the secret.
     Q_UNUSED(userInteractionMode);
 
@@ -1947,9 +2015,14 @@ Daemon::ApiImpl::RequestProcessor::setStandaloneDeviceLockSecret(
 
     // TODO: perform access control request to see if the application has permission to write secure storage data.
     const bool applicationIsPlatformApplication = m_appPermissions->applicationIsPlatformApplication(callerPid);
-    const QString callerApplicationId = applicationIsPlatformApplication
-                ? m_appPermissions->platformApplicationId()
-                : m_appPermissions->applicationId(callerPid);
+    const QString callerApplicationId = ownerApplicationId(
+                m_appPermissions, callerPid, applicationIsPlatformApplication, accessControlMode);
+    if ((accessControlMode == SecretManager::ExactApplicationOwnerMode
+            || accessControlMode == SecretManager::OwnerOnlyMode)
+            && callerApplicationId.isEmpty()) {
+        return Result(Result::InvalidApplicationIdError,
+                      QLatin1String("Unable to determine the caller identity"));
+    }
 
     // this is the metadata which we want to store for the secret.
     SecretMetadata secretMetadata;
@@ -1961,6 +2034,10 @@ Daemon::ApiImpl::RequestProcessor::setStandaloneDeviceLockSecret(
     secretMetadata.authenticationPluginName = m_requestQueue->controller()->mappedPluginName(
             m_autotestMode ? (SecretManager::DefaultAuthenticationPluginName + QLatin1String(".test"))
                            : SecretManager::DefaultAuthenticationPluginName);
+    if (unlockSemantic == SecretManager::DeviceLockAccessRelock) {
+        secretMetadata.authenticationPluginName = QStringLiteral(
+                    "org.sailfishos.secrets.plugin.authentication.deviceauth");
+    }
     secretMetadata.unlockSemantic = unlockSemantic;
     secretMetadata.accessControlMode = accessControlMode;
     secretMetadata.secretType = secret.type();
@@ -2177,9 +2254,14 @@ Daemon::ApiImpl::RequestProcessor::setStandaloneCustomLockSecret(
 
     // TODO: perform access control request to see if the application has permission to write secure storage data.
     const bool applicationIsPlatformApplication = m_appPermissions->applicationIsPlatformApplication(callerPid);
-    const QString callerApplicationId = applicationIsPlatformApplication
-                ? m_appPermissions->platformApplicationId()
-                : m_appPermissions->applicationId(callerPid);
+    const QString callerApplicationId = ownerApplicationId(
+                m_appPermissions, callerPid, applicationIsPlatformApplication, accessControlMode);
+    if ((accessControlMode == SecretManager::ExactApplicationOwnerMode
+            || accessControlMode == SecretManager::OwnerOnlyMode)
+            && callerApplicationId.isEmpty()) {
+        return Result(Result::InvalidApplicationIdError,
+                      QLatin1String("Unable to determine the caller identity"));
+    }
 
     // this is the metadata which we want to store for the secret.
     SecretMetadata secretMetadata;
@@ -2577,8 +2659,10 @@ Daemon::ApiImpl::RequestProcessor::getCollectionSecretWithMetadata(
         // TODO: perform access control request, to ask for permission to set the secret in the collection.
         return Result(Result::OperationNotSupportedError,
                       QLatin1String("Access control requests are not currently supported. TODO!"));
-    } else if (collectionMetadata.accessControlMode == SecretManager::OwnerOnlyMode
-               && collectionMetadata.ownerApplicationId != callerApplicationId) {
+    } else if (ownerOnlyAccessDenied(m_appPermissions, callerPid,
+                                     collectionMetadata.ownerApplicationId,
+                                     callerApplicationId,
+                                     collectionMetadata.accessControlMode)) {
         return Result(Result::PermissionsError,
                       QString::fromLatin1("Collection %1 in plugin %2 is owned by a different application")
                       .arg(identifier.collectionName(), identifier.storagePluginName()));
@@ -3011,6 +3095,17 @@ Daemon::ApiImpl::RequestProcessor::getStandaloneSecretWithMetadata(
                 ? m_appPermissions->platformApplicationId()
                 : m_appPermissions->applicationId(callerPid);
 
+    const bool freshAuthentication = secretMetadata.usesDeviceLockKey
+            && secretMetadata.unlockSemantic == SecretManager::DeviceLockAccessRelock;
+    if (freshAuthentication
+            && (secretMetadata.accessControlMode != SecretManager::ExactApplicationOwnerMode
+                || ownerOnlyAccessDenied(m_appPermissions, callerPid,
+                                         secretMetadata.ownerApplicationId, callerApplicationId,
+                                         secretMetadata.accessControlMode))) {
+        return Result(Result::PermissionsError,
+                      QStringLiteral("The secret belongs to a different application"));
+    }
+
     const QString authPluginName = determineAuthPlugin(
                 m_requestQueue->controller(),
                 secretMetadata.ownerApplicationId,
@@ -3024,7 +3119,7 @@ Daemon::ApiImpl::RequestProcessor::getStandaloneSecretWithMetadata(
                 Secret::Identifier(identifier.name(),
                                    QStringLiteral("standalone"),
                                    identifier.storagePluginName()));
-    if (m_standaloneSecretEncryptionKeys.contains(hashedSecretName)) {
+    if (!freshAuthentication && m_standaloneSecretEncryptionKeys.contains(hashedSecretName)) {
         getStandaloneSecretWithEncryptionKey(
                     callerPid,
                     requestId,
@@ -3042,11 +3137,16 @@ Daemon::ApiImpl::RequestProcessor::getStandaloneSecretWithMetadata(
         { InteractionParameters::Message, qtTrId("sailfish_secrets-get_standalone_secret-la-message")
                     .arg(callerApplicationId,
                             identifier.name(),
-                            identifier.collectionName(),
                             m_requestQueue->controller()->displayNameForPlugin(identifier.storagePluginName())) },
         //% "Enter the passphrase to unlock the secret."
         { InteractionParameters::Instruction, qtTrId("sailfish_secrets-get_standalone_secret-la-enter_secret_passphrase") }
     });
+
+    if (freshAuthentication) {
+        //: Short description of a request to read a device-authenticated secret.
+        //% "Access a saved secret"
+        promptText.setInstruction(qtTrId("sailfish_secrets-get_standalone_secret-la-access_saved_secret"));
+    }
 
     if (secretMetadata.usesDeviceLockKey) {
         // Perform a "verify" UI flow (if the user interaction mode allows).
@@ -3058,9 +3158,15 @@ Daemon::ApiImpl::RequestProcessor::getStandaloneSecretWithMetadata(
         }
 
         // always use the system authentication plugin for device lock authentication requests.
-        const QString systemAuthenticationPlugin = m_requestQueue->controller()->mappedPluginName(
+        const QString systemAuthenticationPlugin = freshAuthentication
+                ? QStringLiteral("org.sailfishos.secrets.plugin.authentication.deviceauth")
+                : m_requestQueue->controller()->mappedPluginName(
                 m_autotestMode ? (SecretManager::DefaultAuthenticationPluginName + QLatin1String(".test"))
                                : SecretManager::DefaultAuthenticationPluginName);
+        if (!m_authenticationPlugins.contains(systemAuthenticationPlugin)) {
+            return Result(Result::InvalidExtensionPluginError,
+                          QStringLiteral("Required device authentication plugin is unavailable"));
+        }
         Result result = m_authenticationPlugins[systemAuthenticationPlugin]->beginAuthentication(
                     callerPid,
                     requestId,
@@ -3203,6 +3309,17 @@ Daemon::ApiImpl::RequestProcessor::getStandaloneSecretWithEncryptionKey(
     Q_UNUSED(userInteractionMode);
     Q_UNUSED(interactionServiceAddress);
 
+    // Authentication may outlive the original caller executable.
+    if (secretMetadata.usesDeviceLockKey
+            && secretMetadata.unlockSemantic == SecretManager::DeviceLockAccessRelock
+            && ownerOnlyAccessDenied(m_appPermissions, callerPid,
+                                     secretMetadata.ownerApplicationId, QString(),
+                                     secretMetadata.accessControlMode)) {
+        m_requestQueue->requestFinished(requestId, QVariantList() << QVariant::fromValue(
+                Result(Result::PermissionsError, QStringLiteral("The caller identity changed during authentication"))));
+        return;
+    }
+
     if (identifier.storagePluginName() == secretMetadata.encryptionPluginName
             || secretMetadata.encryptionPluginName.isEmpty()) {
         QFutureWatcher<SecretDataResult> *watcher
@@ -3229,7 +3346,8 @@ Daemon::ApiImpl::RequestProcessor::getStandaloneSecretWithEncryptionKey(
     } else {
         const QString hashedSecretName = calculateSecretNameHash(
                     Secret::Identifier(identifier.name(), QStringLiteral("standalone"), identifier.storagePluginName()));
-        if (!m_standaloneSecretEncryptionKeys.contains(hashedSecretName)) {
+        if (secretMetadata.unlockSemantic != SecretManager::DeviceLockAccessRelock
+                && !m_standaloneSecretEncryptionKeys.contains(hashedSecretName)) {
             m_standaloneSecretEncryptionKeys.insert(hashedSecretName, encryptionKey);
         }
 
@@ -3242,7 +3360,7 @@ Daemon::ApiImpl::RequestProcessor::getStandaloneSecretWithEncryptionKey(
                 m_encryptionPlugins[secretMetadata.encryptionPluginName],
                 m_storagePlugins[identifier.storagePluginName()],
                 Secret::Identifier(identifier.name(), QStringLiteral("standalone"), identifier.storagePluginName()),
-                m_standaloneSecretEncryptionKeys.value(hashedSecretName));
+                encryptionKey);
 
         connect(watcher, &QFutureWatcher<SecretResult>::finished, [=] {
             watcher->deleteLater();
@@ -3364,8 +3482,10 @@ Daemon::ApiImpl::RequestProcessor::findCollectionSecretsWithMetadata(
         // TODO: perform access control request, to ask for permission to set the secret in the collection.
         return Result(Result::OperationNotSupportedError,
                       QLatin1String("Access control requests are not currently supported. TODO!"));
-    } else if (collectionMetadata.accessControlMode == SecretManager::OwnerOnlyMode
-               && collectionMetadata.ownerApplicationId != callerApplicationId) {
+    } else if (ownerOnlyAccessDenied(m_appPermissions, callerPid,
+                                     collectionMetadata.ownerApplicationId,
+                                     callerApplicationId,
+                                     collectionMetadata.accessControlMode)) {
         return Result(Result::PermissionsError,
                       QString::fromLatin1("Collection %1 is owned by a different application")
                       .arg(collectionName));
@@ -3860,8 +3980,10 @@ Daemon::ApiImpl::RequestProcessor::deleteCollectionSecretWithMetadata(
         // TODO: perform access control request, to ask for permission to set the secret in the collection.
         return Result(Result::OperationNotSupportedError,
                       QLatin1String("Access control requests are not currently supported. TODO!"));
-    } else if (collectionMetadata.accessControlMode == SecretManager::OwnerOnlyMode
-               && collectionMetadata.ownerApplicationId != callerApplicationId) {
+    } else if (ownerOnlyAccessDenied(m_appPermissions, callerPid,
+                                     collectionMetadata.ownerApplicationId,
+                                     callerApplicationId,
+                                     collectionMetadata.accessControlMode)) {
         return Result(Result::PermissionsError,
                       QString::fromLatin1("Collection %1 is owned by a different application")
                       .arg(identifier.collectionName()));
@@ -4263,8 +4385,10 @@ Daemon::ApiImpl::RequestProcessor::deleteStandaloneSecretWithMetadata(
         Q_UNUSED(userInteractionMode);
         return Result(Result::OperationNotSupportedError,
                       QLatin1String("Access control requests are not currently supported. TODO!"));
-    } else if (secretMetadata.accessControlMode == SecretManager::OwnerOnlyMode
-               && secretMetadata.ownerApplicationId != callerApplicationId) {
+    } else if (ownerOnlyAccessDenied(m_appPermissions, callerPid,
+                                     secretMetadata.ownerApplicationId,
+                                     callerApplicationId,
+                                     secretMetadata.accessControlMode)) {
         return Result(Result::PermissionsError,
                       QString::fromLatin1("Secret %1 from collection %2 in storage plugin %3 is owned by a different application")
                       .arg(identifier.name(), identifier.collectionName(), identifier.storagePluginName()));
@@ -5089,8 +5213,10 @@ Daemon::ApiImpl::RequestProcessor::useCollectionKeyPreCheckWithMetadata(
         // TODO: perform access control request, to ask for permission to set the secret in the collection.
         return Result(Result::OperationNotSupportedError,
                       QLatin1String("Access control requests are not currently supported. TODO!"));
-    } else if (collectionMetadata.accessControlMode == SecretManager::OwnerOnlyMode
-               && collectionMetadata.ownerApplicationId != callerApplicationId) {
+    } else if (ownerOnlyAccessDenied(m_appPermissions, callerPid,
+                                     collectionMetadata.ownerApplicationId,
+                                     callerApplicationId,
+                                     collectionMetadata.accessControlMode)) {
         return Result(Result::PermissionsError,
                       QString::fromLatin1("Collection %1 in plugin %2 is owned by a different application")
                       .arg(identifier.collectionName(), identifier.storagePluginName()));
@@ -5547,8 +5673,10 @@ Daemon::ApiImpl::RequestProcessor::setCollectionKeyPreCheckWithMetadata(
         // TODO: perform access control request, to ask for permission to set the secret in the collection.
         return Result(Result::OperationNotSupportedError,
                       QLatin1String("Access control requests are not currently supported. TODO!"));
-    } else if (collectionMetadata.accessControlMode == SecretManager::OwnerOnlyMode
-               && collectionMetadata.ownerApplicationId != callerApplicationId) {
+    } else if (ownerOnlyAccessDenied(m_appPermissions, callerPid,
+                                     collectionMetadata.ownerApplicationId,
+                                     callerApplicationId,
+                                     collectionMetadata.accessControlMode)) {
         return Result(Result::PermissionsError,
                       QString::fromLatin1("Collection %1 in plugin %2 is owned by a different application")
                       .arg(identifier.collectionName(), identifier.storagePluginName()));
@@ -6522,6 +6650,17 @@ void Daemon::ApiImpl::RequestProcessor::cancelRequest(pid_t callerPid,
         // call the appropriate method to complete the request
         Daemon::ApiImpl::RequestProcessor::PendingRequest pr = m_pendingRequests.take(requestId);
         Q_ASSERT(pr.callerPid == callerPid);
+        if (pr.requestType == GetStandaloneSecretRequest && pr.parameters.size() == 4) {
+            const SecretMetadata metadata = pr.parameters.at(3).value<SecretMetadata>();
+            if (metadata.usesDeviceLockKey
+                    && metadata.unlockSemantic == SecretManager::DeviceLockAccessRelock) {
+                const QString pluginName = QStringLiteral("org.sailfishos.secrets.plugin.authentication.deviceauth");
+                if (m_authenticationPlugins.contains(pluginName)) {
+                    m_authenticationPlugins[pluginName]->cancelAuthentication(callerPid, requestId);
+                }
+                return;
+            }
+        }
         switch (pr.requestType) {
         case UserInputRequest: {
             if (pr.parameters.size() != 1) {

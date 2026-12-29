@@ -48,7 +48,8 @@ public:
     enum AccessControlMode {
         OwnerOnlyMode = 0,                  // no fine-grained access control necessary, only the creating application can access/write/delete.
         SystemAccessControlMode,            // access control via system access control, other applications can access if user gives permission.
-        NoAccessControlMode                 // other applications can access; use with care (prefer CustomLockAccessRelock)
+        NoAccessControlMode,                // other applications can access; use with care (prefer CustomLockAccessRelock)
+        ExactApplicationOwnerMode           // only the exact application identity which created the datum can access/write/delete.
     };
     Q_ENUM(AccessControlMode)
 
@@ -56,6 +57,7 @@ public:
         DeviceLockKeepUnlocked = 0,         // unlock after first successful device unlock, stay unlocked.  e.g. background processes.
         DeviceLockVerifyLock,               // unlock on device unlock, relock on device lock requiring verify (not passphrase) to unlock on subsequent access.
         DeviceLockRelock,                   // unlock on device unlock, relock on device lock requiring passphrase to unlock on subsequent access.
+        DeviceLockAccessRelock,             // standalone secrets only: exact owner and fresh system authentication on every read.
     };
     Q_ENUM(DeviceLockUnlockSemantic)
 
