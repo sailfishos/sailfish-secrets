@@ -107,6 +107,9 @@ class QSQLiteResult : public QSqlCachedResult
 {
     friend class QSQLiteDriver;
     friend class QSQLiteResultPrivate;
+#if QT_VERSION >= QT_VERSION_CHECK(5, 7, 0)
+    Q_DECLARE_PRIVATE(QSQLiteResult)
+#endif
 public:
     explicit QSQLiteResult(const QSQLiteDriver* db);
     ~QSQLiteResult();
@@ -138,9 +141,16 @@ public:
 
 
 class QSQLiteResultPrivate
+#if QT_VERSION >= QT_VERSION_CHECK(5, 7, 0)
+    : public QSqlCachedResultPrivate
+#endif
 {
 public:
+#if QT_VERSION >= QT_VERSION_CHECK(5, 7, 0)
+    QSQLiteResultPrivate(QSQLiteResult *res, const QSQLiteDriver *drv);
+#else
     QSQLiteResultPrivate(QSQLiteResult *res);
+#endif
     void cleanup();
     bool fetchNext(QSqlCachedResult::ValueCache &values, int idx, bool initialFetch);
     // initializes the recordInfo and the cache
@@ -158,8 +168,13 @@ public:
     QVector<QVariant> firstRow;
 };
 
-QSQLiteResultPrivate::QSQLiteResultPrivate(QSQLiteResult* res) : q(res), access(0),
-    stmt(0), skippedStatus(false), skipRow(false)
+#if QT_VERSION >= QT_VERSION_CHECK(5, 7, 0)
+QSQLiteResultPrivate::QSQLiteResultPrivate(QSQLiteResult *res, const QSQLiteDriver *drv) :
+    QSqlCachedResultPrivate(res, drv),
+#else
+QSQLiteResultPrivate::QSQLiteResultPrivate(QSQLiteResult* res) :
+#endif
+    q(res), access(0), stmt(0), skippedStatus(false), skipRow(false)
 {
 }
 
@@ -336,9 +351,17 @@ bool QSQLiteResultPrivate::fetchNext(QSqlCachedResult::ValueCache &values, int i
 }
 
 QSQLiteResult::QSQLiteResult(const QSQLiteDriver* db)
+#if QT_VERSION >= QT_VERSION_CHECK(5, 7, 0)
+    : QSqlCachedResult(*new QSQLiteResultPrivate(this, db))
+#else
     : QSqlCachedResult(db)
+#endif
 {
+#if QT_VERSION >= QT_VERSION_CHECK(5, 7, 0)
+    d = d_func();
+#else
     d = new QSQLiteResultPrivate(this);
+#endif
     d->access = db->d_func()->access;
     const_cast<QSQLiteDriverPrivate*>(db->d_func())->results.append(this);
 }
@@ -349,7 +372,9 @@ QSQLiteResult::~QSQLiteResult()
     if (sqlDriver)
         const_cast<QSQLiteDriverPrivate*>(qobject_cast<const QSQLiteDriver *>(sqlDriver)->d_func())->results.removeOne(this);
     d->cleanup();
+#if QT_VERSION < QT_VERSION_CHECK(5, 7, 0)
     delete d;
+#endif
 }
 
 void QSQLiteResult::virtual_hook(int id, void *data)
