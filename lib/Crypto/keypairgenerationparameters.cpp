@@ -881,7 +881,7 @@ bool Sailfish::Crypto::operator<(const KeyPairGenerationParameters &lhs, const K
 
     for (const auto &key : lhs.customParameters().keys()) {
         if (lhs.customParameters().value(key) != rhs.customParameters().value(key)) {
-            return lhs.customParameters().value(key) < rhs.customParameters().value(key);
+            return lhs.customParameters().value(key).toString() < rhs.customParameters().value(key).toString();
         }
     }
 
@@ -890,7 +890,7 @@ bool Sailfish::Crypto::operator<(const KeyPairGenerationParameters &lhs, const K
 
     for (const auto &key : lhs.subclassParameters().keys()) {
         if (lhs.subclassParameters().value(key) != rhs.subclassParameters().value(key)) {
-            return lhs.subclassParameters().value(key) < rhs.subclassParameters().value(key);
+            return lhs.subclassParameters().value(key).toString() < rhs.subclassParameters().value(key).toString();
         }
     }
 

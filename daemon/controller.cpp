@@ -241,7 +241,7 @@ Sailfish::Secrets::Daemon::Controller::pluginInfoForPlugins(
         // TODO: make this asynchronous instead of blocking the main thread!
         QFuture<Sailfish::Secrets::Daemon::ApiImpl::PluginState> future
                 = QtConcurrent::run(
-                        threadPoolForPlugin(plugin->name()).data(),
+                        threadPoolForPlugin(plugin->name()).toStrongRef().data(),
                         &Sailfish::Secrets::Daemon::ApiImpl::pluginState,
                         plugin);
         future.waitForFinished();

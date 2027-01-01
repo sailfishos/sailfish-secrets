@@ -173,7 +173,7 @@ Daemon::ApiImpl::RequestProcessor::RequestProcessor(
 bool Daemon::ApiImpl::RequestProcessor::initializePlugins()
 {
     QFuture<bool> future = QtConcurrent::run(
-                m_requestQueue->secretsThreadPool().data(),
+                m_requestQueue->secretsThreadPool().toStrongRef().data(),
                 &Daemon::ApiImpl::masterUnlockPlugins,
                 m_storagePlugins.values(),
                 m_encryptedStoragePlugins.values(),
@@ -301,12 +301,12 @@ Daemon::ApiImpl::RequestProcessor::collectionNames(
     QFuture<CollectionNamesResult> future;
     if (m_encryptedStoragePlugins.contains(storagePluginName)) {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::collectionNames,
                     m_encryptedStoragePlugins[storagePluginName]);
     } else {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     StoragePluginFunctionWrapper::collectionNames,
                     m_storagePlugins[storagePluginName]);
     }
@@ -372,14 +372,14 @@ Daemon::ApiImpl::RequestProcessor::createDeviceLockCollection(
     QFuture<Result> future;
     if (storagePluginName == encryptionPluginName) {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::createCollection,
                     m_encryptedStoragePlugins[storagePluginName],
                     metadata,
                     m_requestQueue->deviceLockKey());
     } else {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     StoragePluginFunctionWrapper::createCollection,
                     m_storagePlugins[storagePluginName],
                     metadata);
@@ -516,14 +516,14 @@ Daemon::ApiImpl::RequestProcessor::createCustomLockCollectionWithAuthenticationC
     QFuture<DerivedKeyResult> future;
     if (storagePluginName == encryptionPluginName) {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::deriveKeyFromCode,
                     m_encryptedStoragePlugins[encryptionPluginName],
                     authenticationCode,
                     m_requestQueue->saltData());
     } else {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptionPluginFunctionWrapper::deriveKeyFromCode,
                     m_encryptionPlugins[encryptionPluginName],
                     authenticationCode,
@@ -593,14 +593,14 @@ Daemon::ApiImpl::RequestProcessor::createCustomLockCollectionWithEncryptionKey(
     QFuture<Result> future;
     if (storagePluginName == encryptionPluginName) {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::createCollection,
                     m_encryptedStoragePlugins[storagePluginName],
                     metadata,
                     encryptionKey);
     } else {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     StoragePluginFunctionWrapper::createCollection,
                     m_storagePlugins[storagePluginName],
                     metadata);
@@ -662,13 +662,13 @@ Daemon::ApiImpl::RequestProcessor::deleteCollection(
     QFuture<CollectionMetadataResult> future;
     if (m_encryptedStoragePlugins.contains(storagePluginName)) {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::collectionMetadata,
                     m_encryptedStoragePlugins[storagePluginName],
                     collectionName);
     } else {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     StoragePluginFunctionWrapper::collectionMetadata,
                     m_storagePlugins[storagePluginName],
                     collectionName);
@@ -735,7 +735,7 @@ Daemon::ApiImpl::RequestProcessor::deleteCollectionWithMetadata(
         // TODO: make this asynchronous instead of blocking the main thread!
         QFuture<LockedResult> future
                 = QtConcurrent::run(
-                        m_requestQueue->secretsThreadPool().data(),
+                        m_requestQueue->secretsThreadPool().toStrongRef().data(),
                         EncryptedStoragePluginFunctionWrapper::isCollectionLocked,
                         m_encryptedStoragePlugins[storagePluginName],
                         collectionName);
@@ -875,7 +875,7 @@ Daemon::ApiImpl::RequestProcessor::deleteCollectionWithLockCode(
     QFuture<Result> future;
     if (m_encryptedStoragePlugins.contains(storagePluginName)) {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::deriveKeyUnlockAndRemoveCollection,
                     m_encryptedStoragePlugins[storagePluginName],
                     collectionName,
@@ -883,7 +883,7 @@ Daemon::ApiImpl::RequestProcessor::deleteCollectionWithLockCode(
                     m_requestQueue->saltData());
     } else {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     StoragePluginFunctionWrapper::removeCollection,
                     m_storagePlugins[storagePluginName],
                     collectionName);
@@ -927,14 +927,14 @@ Daemon::ApiImpl::RequestProcessor::deleteCollectionWithEncryptionKey(
     QFuture<Result> future;
     if (m_encryptedStoragePlugins.contains(storagePluginName)) {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::unlockAndRemoveCollection,
                     m_encryptedStoragePlugins[storagePluginName],
                     collectionName,
                     encryptionKey);
     } else {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     StoragePluginFunctionWrapper::removeCollection,
                     m_storagePlugins[storagePluginName],
                     collectionName);
@@ -990,7 +990,7 @@ Daemon::ApiImpl::RequestProcessor::storedKeyIdentifiers(
         // note that collections which are locked will NOT be represented.
         // TODO: make this one asynchronous.
         QFuture<IdentifiersResult> future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     &Daemon::ApiImpl::storedKeyIdentifiers,
                     m_storagePlugins.value(storagePluginName),
                     m_encryptedStoragePlugins.value(storagePluginName),
@@ -1007,13 +1007,13 @@ Daemon::ApiImpl::RequestProcessor::storedKeyIdentifiers(
     QFuture<CollectionMetadataResult> future;
     if (m_encryptedStoragePlugins.contains(storagePluginName)) {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::collectionMetadata,
                     m_encryptedStoragePlugins[storagePluginName],
                     collectionName);
     } else {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     StoragePluginFunctionWrapper::collectionMetadata,
                     m_storagePlugins[storagePluginName],
                     collectionName);
@@ -1082,7 +1082,7 @@ Daemon::ApiImpl::RequestProcessor::storedKeyIdentifiersWithMetadata(
         // TODO: make this asynchronous instead of blocking the main thread!
         QFuture<LockedResult> future
                 = QtConcurrent::run(
-                        m_requestQueue->secretsThreadPool().data(),
+                        m_requestQueue->secretsThreadPool().toStrongRef().data(),
                         EncryptedStoragePluginFunctionWrapper::isCollectionLocked,
                         m_encryptedStoragePlugins[storagePluginName],
                         collectionName);
@@ -1225,14 +1225,14 @@ Daemon::ApiImpl::RequestProcessor::storedKeyIdentifiersWithAuthenticationCode(
     if (storagePluginName == collectionMetadata.encryptionPluginName
             || collectionMetadata.encryptionPluginName.isEmpty()) {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::deriveKeyFromCode,
                     m_encryptedStoragePlugins[storagePluginName],
                     authenticationCode,
                     m_requestQueue->saltData());
     } else {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptionPluginFunctionWrapper::deriveKeyFromCode,
                     m_encryptionPlugins[collectionMetadata.encryptionPluginName],
                     authenticationCode,
@@ -1284,7 +1284,7 @@ Daemon::ApiImpl::RequestProcessor::storedKeyIdentifiersWithEncryptionKey(
               && collectionMetadata.unlockSemantic != SecretManager::DeviceLockKeepUnlocked));
     QFutureWatcher<IdentifiersResult> *watcher = new QFutureWatcher<IdentifiersResult>(this);
     QFuture<IdentifiersResult> future = QtConcurrent::run(
-                m_requestQueue->secretsThreadPool().data(),
+                m_requestQueue->secretsThreadPool().toStrongRef().data(),
                 &Daemon::ApiImpl::storedKeyIdentifiersFromCollection,
                 m_storagePlugins.value(storagePluginName),
                 m_encryptedStoragePlugins.value(storagePluginName),
@@ -1405,13 +1405,13 @@ Daemon::ApiImpl::RequestProcessor::setCollectionSecret(
     QFuture<CollectionMetadataResult> future;
     if (m_encryptedStoragePlugins.contains(secret.identifier().storagePluginName())) {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::collectionMetadata,
                     m_encryptedStoragePlugins[secret.identifier().storagePluginName()],
                     secret.identifier().collectionName());
     } else {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     StoragePluginFunctionWrapper::collectionMetadata,
                     m_storagePlugins[secret.identifier().storagePluginName()],
                     secret.identifier().collectionName());
@@ -1575,7 +1575,7 @@ Daemon::ApiImpl::RequestProcessor::setCollectionSecretGetAuthenticationCode(
         // TODO: make this asynchronous instead of blocking the main thread!
         QFuture<LockedResult> future
                 = QtConcurrent::run(
-                        m_requestQueue->secretsThreadPool().data(),
+                        m_requestQueue->secretsThreadPool().toStrongRef().data(),
                         EncryptedStoragePluginFunctionWrapper::isCollectionLocked,
                         m_encryptedStoragePlugins[secret.identifier().storagePluginName()],
                         secret.identifier().collectionName());
@@ -1792,14 +1792,14 @@ Daemon::ApiImpl::RequestProcessor::setCollectionSecretWithAuthenticationCode(
     if (secret.identifier().storagePluginName() == collectionMetadata.encryptionPluginName
             || collectionMetadata.encryptionPluginName.isEmpty()) {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::deriveKeyFromCode,
                     m_encryptedStoragePlugins[secret.identifier().storagePluginName()],
                     authenticationCode,
                     m_requestQueue->saltData());
     } else {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptionPluginFunctionWrapper::deriveKeyFromCode,
                     m_encryptionPlugins[collectionMetadata.encryptionPluginName],
                     authenticationCode,
@@ -1857,7 +1857,7 @@ Daemon::ApiImpl::RequestProcessor::setCollectionSecretWithEncryptionKey(
     if (secret.identifier().storagePluginName() == collectionMetadata.encryptionPluginName
             || collectionMetadata.encryptionPluginName.isEmpty()) {
         future = QtConcurrent::run(
-                m_requestQueue->secretsThreadPool().data(),
+                m_requestQueue->secretsThreadPool().toStrongRef().data(),
                 EncryptedStoragePluginFunctionWrapper::unlockCollectionAndStoreSecret,
                 m_encryptedStoragePlugins[secret.identifier().storagePluginName()],
                 secretMetadata,
@@ -1877,7 +1877,7 @@ Daemon::ApiImpl::RequestProcessor::setCollectionSecretWithEncryptionKey(
         }
 
         future = QtConcurrent::run(
-                m_requestQueue->secretsThreadPool().data(),
+                m_requestQueue->secretsThreadPool().toStrongRef().data(),
                 StoragePluginFunctionWrapper::encryptAndStoreSecret,
                 m_encryptionPlugins[secretMetadata.encryptionPluginName],
                 m_storagePlugins[secret.identifier().storagePluginName()],
@@ -1971,14 +1971,14 @@ Daemon::ApiImpl::RequestProcessor::setStandaloneDeviceLockSecret(
     QFuture<SecretMetadataResult> future;
     if (m_encryptedStoragePlugins.contains(secret.identifier().storagePluginName())) {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::secretMetadata,
                     m_encryptedStoragePlugins[secret.identifier().storagePluginName()],
                     QStringLiteral("standalone"),
                     secret.identifier().name());
     } else {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     StoragePluginFunctionWrapper::secretMetadata,
                     m_storagePlugins[secret.identifier().storagePluginName()],
                     QStringLiteral("standalone"),
@@ -2104,7 +2104,7 @@ Daemon::ApiImpl::RequestProcessor::writeStandaloneDeviceLockSecret(
     identifiedSecret.setCollectionName(QStringLiteral("standalone"));
     QFutureWatcher<Result> *watcher = new QFutureWatcher<Result>(this);
     QFuture<Result> future = QtConcurrent::run(
-            m_requestQueue->secretsThreadPool().data(),
+            m_requestQueue->secretsThreadPool().toStrongRef().data(),
             StoragePluginFunctionWrapper::encryptAndStoreSecret,
             m_encryptionPlugins[secretMetadata.encryptionPluginName],
             m_storagePlugins[secret.identifier().storagePluginName()],
@@ -2199,14 +2199,14 @@ Daemon::ApiImpl::RequestProcessor::setStandaloneCustomLockSecret(
     QFuture<SecretMetadataResult> future;
     if (m_encryptedStoragePlugins.contains(secret.identifier().storagePluginName())) {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::secretMetadata,
                     m_encryptedStoragePlugins[secret.identifier().storagePluginName()],
                     QStringLiteral("standalone"),
                     secret.identifier().name());
     } else {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     StoragePluginFunctionWrapper::secretMetadata,
                     m_storagePlugins[secret.identifier().storagePluginName()],
                     QStringLiteral("standalone"),
@@ -2390,14 +2390,14 @@ Daemon::ApiImpl::RequestProcessor::setStandaloneCustomLockSecretWithAuthenticati
     if (secret.identifier().storagePluginName() == secretMetadata.encryptionPluginName
             || secretMetadata.encryptionPluginName.isEmpty()) {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::deriveKeyFromCode,
                     m_encryptedStoragePlugins[secret.identifier().storagePluginName()],
                     authenticationCode,
                     m_requestQueue->saltData());
     } else {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptionPluginFunctionWrapper::deriveKeyFromCode,
                     m_encryptionPlugins[secretMetadata.encryptionPluginName],
                     authenticationCode,
@@ -2440,7 +2440,7 @@ Daemon::ApiImpl::RequestProcessor::setStandaloneCustomLockSecretWithEncryptionKe
     if (secret.identifier().storagePluginName() == secretMetadata.encryptionPluginName
             || secretMetadata.encryptionPluginName.isEmpty()) {
         future = QtConcurrent::run(
-                m_requestQueue->secretsThreadPool().data(),
+                m_requestQueue->secretsThreadPool().toStrongRef().data(),
                 EncryptedStoragePluginFunctionWrapper::setStandaloneSecret,
                 m_encryptedStoragePlugins[secret.identifier().storagePluginName()],
                 secretMetadata,
@@ -2450,7 +2450,7 @@ Daemon::ApiImpl::RequestProcessor::setStandaloneCustomLockSecretWithEncryptionKe
         Secret identifiedSecret(secret);
         identifiedSecret.setCollectionName(QStringLiteral("standalone"));
         future = QtConcurrent::run(
-                m_requestQueue->secretsThreadPool().data(),
+                m_requestQueue->secretsThreadPool().toStrongRef().data(),
                 StoragePluginFunctionWrapper::encryptAndStoreSecret,
                 m_encryptionPlugins[secretMetadata.encryptionPluginName],
                 m_storagePlugins[secret.identifier().storagePluginName()],
@@ -2514,13 +2514,13 @@ Daemon::ApiImpl::RequestProcessor::getCollectionSecret(
     QFuture<CollectionMetadataResult> future;
     if (m_encryptedStoragePlugins.contains(identifier.storagePluginName())) {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::collectionMetadata,
                     m_encryptedStoragePlugins[identifier.storagePluginName()],
                     identifier.collectionName());
     } else {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     StoragePluginFunctionWrapper::collectionMetadata,
                     m_storagePlugins[identifier.storagePluginName()],
                     identifier.collectionName());
@@ -2601,7 +2601,7 @@ Daemon::ApiImpl::RequestProcessor::getCollectionSecretWithMetadata(
         // TODO: make this asynchronous instead of blocking the main thread!
         QFuture<LockedResult> future
                 = QtConcurrent::run(
-                        m_requestQueue->secretsThreadPool().data(),
+                        m_requestQueue->secretsThreadPool().toStrongRef().data(),
                         EncryptedStoragePluginFunctionWrapper::isCollectionLocked,
                         m_encryptedStoragePlugins[identifier.storagePluginName()],
                         identifier.collectionName());
@@ -2833,14 +2833,14 @@ Daemon::ApiImpl::RequestProcessor::getCollectionSecretWithAuthenticationCode(
     if (identifier.storagePluginName() == collectionMetadata.encryptionPluginName
             || collectionMetadata.encryptionPluginName.isEmpty()) {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::deriveKeyFromCode,
                     m_encryptedStoragePlugins[identifier.storagePluginName()],
                     authenticationCode,
                     m_requestQueue->saltData());
     } else {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptionPluginFunctionWrapper::deriveKeyFromCode,
                     m_encryptionPlugins[collectionMetadata.encryptionPluginName],
                     authenticationCode,
@@ -2888,7 +2888,7 @@ Daemon::ApiImpl::RequestProcessor::getCollectionSecretWithEncryptionKey(
     if (identifier.storagePluginName() == collectionMetadata.encryptionPluginName
             || collectionMetadata.encryptionPluginName.isEmpty()) {
         future = QtConcurrent::run(
-                m_requestQueue->secretsThreadPool().data(),
+                m_requestQueue->secretsThreadPool().toStrongRef().data(),
                 EncryptedStoragePluginFunctionWrapper::unlockCollectionAndReadSecret,
                 m_encryptedStoragePlugins[identifier.storagePluginName()],
                 collectionMetadata,
@@ -2908,7 +2908,7 @@ Daemon::ApiImpl::RequestProcessor::getCollectionSecretWithEncryptionKey(
         }
 
         future = QtConcurrent::run(
-                m_requestQueue->secretsThreadPool().data(),
+                m_requestQueue->secretsThreadPool().toStrongRef().data(),
                 StoragePluginFunctionWrapper::getAndDecryptSecret,
                 m_encryptionPlugins[collectionMetadata.encryptionPluginName],
                 m_storagePlugins[identifier.storagePluginName()],
@@ -2959,14 +2959,14 @@ Daemon::ApiImpl::RequestProcessor::getStandaloneSecret(
     QFuture<SecretMetadataResult> future;
     if (m_encryptedStoragePlugins.contains(identifier.storagePluginName())) {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::secretMetadata,
                     m_encryptedStoragePlugins[identifier.storagePluginName()],
                     QStringLiteral("standalone"),
                     identifier.name());
     } else {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     StoragePluginFunctionWrapper::secretMetadata,
                     m_storagePlugins[identifier.storagePluginName()],
                     QStringLiteral("standalone"),
@@ -3154,14 +3154,14 @@ Daemon::ApiImpl::RequestProcessor::getStandaloneSecretWithAuthenticationCode(
     if (identifier.storagePluginName() == secretMetadata.encryptionPluginName
             || secretMetadata.encryptionPluginName.isEmpty()) {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::deriveKeyFromCode,
                     m_encryptedStoragePlugins[identifier.storagePluginName()],
                     authenticationCode,
                     m_requestQueue->saltData());
     } else {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptionPluginFunctionWrapper::deriveKeyFromCode,
                     m_encryptionPlugins[secretMetadata.encryptionPluginName],
                     authenticationCode,
@@ -3209,7 +3209,7 @@ Daemon::ApiImpl::RequestProcessor::getStandaloneSecretWithEncryptionKey(
                 = new QFutureWatcher<SecretDataResult>(this);
         QFuture<SecretDataResult> future
                 = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::accessStandaloneSecret,
                     m_encryptedStoragePlugins[identifier.storagePluginName()],
                     identifier.name(),
@@ -3237,7 +3237,7 @@ Daemon::ApiImpl::RequestProcessor::getStandaloneSecretWithEncryptionKey(
                 = new QFutureWatcher<SecretResult>(this);
         QFuture<SecretResult>
         future = QtConcurrent::run(
-                m_requestQueue->secretsThreadPool().data(),
+                m_requestQueue->secretsThreadPool().toStrongRef().data(),
                 StoragePluginFunctionWrapper::getAndDecryptSecret,
                 m_encryptionPlugins[secretMetadata.encryptionPluginName],
                 m_storagePlugins[identifier.storagePluginName()],
@@ -3295,13 +3295,13 @@ Daemon::ApiImpl::RequestProcessor::findCollectionSecrets(
     QFuture<CollectionMetadataResult> future;
     if (m_encryptedStoragePlugins.contains(storagePluginName)) {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::collectionMetadata,
                     m_encryptedStoragePlugins[storagePluginName],
                     collectionName);
     } else {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     StoragePluginFunctionWrapper::collectionMetadata,
                     m_storagePlugins[storagePluginName],
                     collectionName);
@@ -3391,7 +3391,7 @@ Daemon::ApiImpl::RequestProcessor::findCollectionSecretsWithMetadata(
         // TODO: make this asynchronous instead of blocking the main thread!
         QFuture<LockedResult> future
                 = QtConcurrent::run(
-                        m_requestQueue->secretsThreadPool().data(),
+                        m_requestQueue->secretsThreadPool().toStrongRef().data(),
                         EncryptedStoragePluginFunctionWrapper::isCollectionLocked,
                         m_encryptedStoragePlugins[storagePluginName],
                         collectionName);
@@ -3640,14 +3640,14 @@ Daemon::ApiImpl::RequestProcessor::findCollectionSecretsWithAuthenticationCode(
     if (storagePluginName == collectionMetadata.encryptionPluginName
             || collectionMetadata.encryptionPluginName.isEmpty()) {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::deriveKeyFromCode,
                     m_encryptedStoragePlugins[storagePluginName],
                     authenticationCode,
                     m_requestQueue->saltData());
     } else {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptionPluginFunctionWrapper::deriveKeyFromCode,
                     m_encryptionPlugins[collectionMetadata.encryptionPluginName],
                     authenticationCode,
@@ -3700,7 +3700,7 @@ Daemon::ApiImpl::RequestProcessor::findCollectionSecretsWithEncryptionKey(
     if (storagePluginName == collectionMetadata.encryptionPluginName
             || collectionMetadata.encryptionPluginName.isEmpty()) {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::unlockAndFindSecrets,
                     m_encryptedStoragePlugins[storagePluginName],
                     collectionMetadata,
@@ -3720,7 +3720,7 @@ Daemon::ApiImpl::RequestProcessor::findCollectionSecretsWithEncryptionKey(
         }
 
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     StoragePluginFunctionWrapper::findSecrets,
                     m_storagePlugins[storagePluginName],
                     collectionName,
@@ -3797,13 +3797,13 @@ Daemon::ApiImpl::RequestProcessor::deleteCollectionSecret(
     QFuture<CollectionMetadataResult> future;
     if (m_encryptedStoragePlugins.contains(identifier.storagePluginName())) {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::collectionMetadata,
                     m_encryptedStoragePlugins[identifier.storagePluginName()],
                     identifier.collectionName());
     } else {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     StoragePluginFunctionWrapper::collectionMetadata,
                     m_storagePlugins[identifier.storagePluginName()],
                     identifier.collectionName());
@@ -3891,7 +3891,7 @@ Daemon::ApiImpl::RequestProcessor::deleteCollectionSecretWithMetadata(
         // TODO: make this asynchronous instead of blocking the main thread!
         QFuture<LockedResult> future
                 = QtConcurrent::run(
-                        m_requestQueue->secretsThreadPool().data(),
+                        m_requestQueue->secretsThreadPool().toStrongRef().data(),
                         EncryptedStoragePluginFunctionWrapper::isCollectionLocked,
                         m_encryptedStoragePlugins[identifier.storagePluginName()],
                         identifier.collectionName());
@@ -4102,14 +4102,14 @@ Daemon::ApiImpl::RequestProcessor::deleteCollectionSecretWithAuthenticationCode(
     if (identifier.storagePluginName() == collectionMetadata.encryptionPluginName
             || collectionMetadata.encryptionPluginName.isEmpty()) {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::deriveKeyFromCode,
                     m_encryptedStoragePlugins[identifier.storagePluginName()],
                     authenticationCode,
                     m_requestQueue->saltData());
     } else {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptionPluginFunctionWrapper::deriveKeyFromCode,
                     m_encryptionPlugins[collectionMetadata.encryptionPluginName],
                     authenticationCode,
@@ -4156,7 +4156,7 @@ Daemon::ApiImpl::RequestProcessor::deleteCollectionSecretWithEncryptionKey(
     if (identifier.storagePluginName() == collectionMetadata.encryptionPluginName
             || collectionMetadata.encryptionPluginName.isEmpty()) {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::unlockCollectionAndRemoveSecret,
                     m_encryptedStoragePlugins[identifier.storagePluginName()],
                     collectionMetadata,
@@ -4177,7 +4177,7 @@ Daemon::ApiImpl::RequestProcessor::deleteCollectionSecretWithEncryptionKey(
         }
 
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     StoragePluginFunctionWrapper::removeSecret,
                     m_storagePlugins[identifier.storagePluginName()],
                     identifier.collectionName(),
@@ -4208,14 +4208,14 @@ Daemon::ApiImpl::RequestProcessor::deleteStandaloneSecret(
     QFuture<SecretMetadataResult> future;
     if (m_encryptedStoragePlugins.contains(identifier.storagePluginName())) {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::secretMetadata,
                     m_encryptedStoragePlugins[identifier.storagePluginName()],
                     QStringLiteral("standalone"),
                     identifier.name());
     } else {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     StoragePluginFunctionWrapper::secretMetadata,
                     m_storagePlugins[identifier.storagePluginName()],
                     QStringLiteral("standalone"),
@@ -4281,14 +4281,14 @@ Daemon::ApiImpl::RequestProcessor::deleteStandaloneSecretWithMetadata(
     if (identifier.storagePluginName() == secretMetadata.encryptionPluginName
             || secretMetadata.encryptionPluginName.isEmpty()) {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::removeSecret,
                     m_encryptedStoragePlugins[identifier.storagePluginName()],
                     identifier.collectionName(),
                     identifier.name());
     } else {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     StoragePluginFunctionWrapper::removeSecret,
                     m_storagePlugins[identifier.storagePluginName()],
                     QStringLiteral("standalone"),
@@ -4336,7 +4336,7 @@ Daemon::ApiImpl::RequestProcessor::queryLockStatus(
 
     // TODO: make this asynchronous.
     QFuture<FoundLockStatusResult> future = QtConcurrent::run(
-                m_requestQueue->secretsThreadPool().data(),
+                m_requestQueue->secretsThreadPool().toStrongRef().data(),
                 &Daemon::ApiImpl::queryLockSpecificPlugin,
                 m_encryptionPlugins,
                 m_storagePlugins,
@@ -4574,7 +4574,7 @@ Daemon::ApiImpl::RequestProcessor::modifyLockCodeWithLockCodes(
     // see if the client is attempting to set the lock code for a plugin
     if (lockCodeTargetType == LockCodeRequest::ExtensionPlugin) {
         QFuture<FoundResult> future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     &Daemon::ApiImpl::modifyLockSpecificPlugin,
                     m_encryptionPlugins,
                     m_storagePlugins,
@@ -4622,7 +4622,7 @@ Daemon::ApiImpl::RequestProcessor::modifyLockCodeWithLockCodes(
 
     // re-encrypt the metadata (bookkeeping) databases for each storage plugin.
     QFuture<bool> reencryptMetadata = QtConcurrent::run(
-                m_requestQueue->secretsThreadPool().data(),
+                m_requestQueue->secretsThreadPool().toStrongRef().data(),
                 &Daemon::ApiImpl::modifyMasterLockPlugins,
                 m_storagePlugins.values(),
                 m_encryptedStoragePlugins.values(),
@@ -4639,7 +4639,7 @@ Daemon::ApiImpl::RequestProcessor::modifyLockCodeWithLockCodes(
         // We don't allow storing device-locked standalone secrets in encryptedStoragePlugins,
         // so we just need to ensure that we re-encrypt collections here.
         QFuture<Result> future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::unlockDeviceLockedCollectionsAndReencrypt,
                     plugin,
                     oldDeviceLockKey,
@@ -4656,7 +4656,7 @@ Daemon::ApiImpl::RequestProcessor::modifyLockCodeWithLockCodes(
     }
     for (StoragePluginWrapper *plugin : m_storagePlugins.values()) {
         QFuture<Result> future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     StoragePluginFunctionWrapper::reencryptDeviceLockedCollectionsAndSecrets,
                     plugin,
                     m_encryptionPlugins,
@@ -4735,7 +4735,7 @@ Daemon::ApiImpl::RequestProcessor::provideLockCode(
 
             // unlock all of our plugins
             QFuture<bool> future = QtConcurrent::run(
-                        m_requestQueue->secretsThreadPool().data(),
+                        m_requestQueue->secretsThreadPool().toStrongRef().data(),
                         &Daemon::ApiImpl::masterUnlockPlugins,
                         m_storagePlugins.values(),
                         m_encryptedStoragePlugins.values(),
@@ -4838,7 +4838,7 @@ Daemon::ApiImpl::RequestProcessor::provideLockCodeWithLockCode(
     // check if the client is attempting to unlock an extension plugin
     if (lockCodeTargetType == LockCodeRequest::ExtensionPlugin) {
         QFuture<FoundResult> future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     &Daemon::ApiImpl::unlockSpecificPlugin,
                     m_encryptionPlugins,
                     m_storagePlugins,
@@ -4879,7 +4879,7 @@ Daemon::ApiImpl::RequestProcessor::provideLockCodeWithLockCode(
 
     // unlock all of our plugins
     QFuture<bool> future = QtConcurrent::run(
-                m_requestQueue->secretsThreadPool().data(),
+                m_requestQueue->secretsThreadPool().toStrongRef().data(),
                 &Daemon::ApiImpl::masterUnlockPlugins,
                 m_storagePlugins.values(),
                 m_encryptedStoragePlugins.values(),
@@ -4929,7 +4929,7 @@ Daemon::ApiImpl::RequestProcessor::forgetLockCode(
         }
 
         QFuture<FoundResult> future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     &Daemon::ApiImpl::lockSpecificPlugin,
                     m_encryptionPlugins,
                     m_storagePlugins,
@@ -4979,7 +4979,7 @@ Daemon::ApiImpl::RequestProcessor::forgetLockCode(
 
         // lock all of our plugins' metadata databases
         QFuture<bool> future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     &Daemon::ApiImpl::masterLockPlugins,
                     m_storagePlugins.values(),
                     m_encryptedStoragePlugins.values());
@@ -5024,13 +5024,13 @@ Daemon::ApiImpl::RequestProcessor::useCollectionKeyPreCheck(
     QFuture<CollectionMetadataResult> future;
     if (m_encryptedStoragePlugins.contains(identifier.storagePluginName())) {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::collectionMetadata,
                     m_encryptedStoragePlugins[identifier.storagePluginName()],
                     identifier.collectionName());
     } else {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     StoragePluginFunctionWrapper::collectionMetadata,
                     m_storagePlugins[identifier.storagePluginName()],
                     identifier.collectionName());
@@ -5150,7 +5150,7 @@ Daemon::ApiImpl::RequestProcessor::useCollectionKeyPreCheckWithMetadata(
         // TODO: make this asynchronous instead of blocking the main thread!
         QFuture<LockedResult> future
                 = QtConcurrent::run(
-                        m_requestQueue->secretsThreadPool().data(),
+                        m_requestQueue->secretsThreadPool().toStrongRef().data(),
                         EncryptedStoragePluginFunctionWrapper::isCollectionLocked,
                         m_encryptedStoragePlugins[identifier.storagePluginName()],
                         identifier.collectionName());
@@ -5369,14 +5369,14 @@ Daemon::ApiImpl::RequestProcessor::useCollectionKeyPreCheckWithAuthenticationCod
     if (identifier.storagePluginName() == collectionMetadata.encryptionPluginName
             || collectionMetadata.encryptionPluginName.isEmpty()) {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::deriveKeyFromCode,
                     m_encryptedStoragePlugins[identifier.storagePluginName()],
                     authenticationCode,
                     m_requestQueue->saltData());
     } else {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptionPluginFunctionWrapper::deriveKeyFromCode,
                     m_encryptionPlugins[collectionMetadata.encryptionPluginName],
                     authenticationCode,
@@ -5424,7 +5424,7 @@ Daemon::ApiImpl::RequestProcessor::useCollectionKeyPreCheckWithEncryptionKey(
                 || (collectionMetadata.usesDeviceLockKey
                   && collectionMetadata.unlockSemantic != SecretManager::DeviceLockKeepUnlocked));
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::collectionSecretPreCheck,
                     m_encryptedStoragePlugins[identifier.storagePluginName()],
                     CollectionInfo(identifier.collectionName(),
@@ -5434,7 +5434,7 @@ Daemon::ApiImpl::RequestProcessor::useCollectionKeyPreCheckWithEncryptionKey(
                     false);
     } else {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     StoragePluginFunctionWrapper::collectionSecretPreCheck,
                     m_storagePlugins[identifier.storagePluginName()],
                     identifier.collectionName(),
@@ -5486,13 +5486,13 @@ Daemon::ApiImpl::RequestProcessor::setCollectionKeyPreCheck(
     QFuture<CollectionMetadataResult> future;
     if (m_encryptedStoragePlugins.contains(identifier.storagePluginName())) {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::collectionMetadata,
                     m_encryptedStoragePlugins[identifier.storagePluginName()],
                     identifier.collectionName());
     } else {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     StoragePluginFunctionWrapper::collectionMetadata,
                     m_storagePlugins[identifier.storagePluginName()],
                     identifier.collectionName());
@@ -5570,7 +5570,7 @@ Daemon::ApiImpl::RequestProcessor::setCollectionKeyPreCheckWithMetadata(
         // TODO: make this asynchronous instead of blocking the main thread!
         QFuture<LockedResult> future
                 = QtConcurrent::run(
-                        m_requestQueue->secretsThreadPool().data(),
+                        m_requestQueue->secretsThreadPool().toStrongRef().data(),
                         EncryptedStoragePluginFunctionWrapper::isCollectionLocked,
                         m_encryptedStoragePlugins[identifier.storagePluginName()],
                         identifier.collectionName());
@@ -5778,14 +5778,14 @@ Daemon::ApiImpl::RequestProcessor::setCollectionKeyPreCheckWithAuthenticationCod
     if (identifier.storagePluginName() == collectionMetadata.encryptionPluginName
             || collectionMetadata.encryptionPluginName.isEmpty()) {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::deriveKeyFromCode,
                     m_encryptedStoragePlugins[identifier.storagePluginName()],
                     authenticationCode,
                     m_requestQueue->saltData());
     } else {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptionPluginFunctionWrapper::deriveKeyFromCode,
                     m_encryptionPlugins[collectionMetadata.encryptionPluginName],
                     authenticationCode,
@@ -5833,7 +5833,7 @@ Daemon::ApiImpl::RequestProcessor::setCollectionKeyPreCheckWithEncryptionKey(
                 || (collectionMetadata.usesDeviceLockKey
                   && collectionMetadata.unlockSemantic != SecretManager::DeviceLockKeepUnlocked));
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     EncryptedStoragePluginFunctionWrapper::collectionSecretPreCheck,
                     m_encryptedStoragePlugins[identifier.storagePluginName()],
                     CollectionInfo(identifier.collectionName(),
@@ -5843,7 +5843,7 @@ Daemon::ApiImpl::RequestProcessor::setCollectionKeyPreCheckWithEncryptionKey(
                     true);
     } else {
         future = QtConcurrent::run(
-                    m_requestQueue->secretsThreadPool().data(),
+                    m_requestQueue->secretsThreadPool().toStrongRef().data(),
                     StoragePluginFunctionWrapper::collectionSecretPreCheck,
                     m_storagePlugins[identifier.storagePluginName()],
                     identifier.collectionName(),

@@ -567,7 +567,7 @@ SfCryptoKey *sf_crypto_key_deserialize(gconstpointer data, gsize len)
     
     key_as_variant = g_variant_new_from_data(
             G_VARIANT_TYPE(SF_CRYPTO_KEY_VARIANT_STRING),
-            g_memdup(data + 1, len - 1),
+            g_memdup2(data + 1, len - 1),
             len - 1,
             FALSE,
             (GDestroyNotify)g_free,

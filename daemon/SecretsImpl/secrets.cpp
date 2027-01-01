@@ -629,7 +629,7 @@ bool Daemon::ApiImpl::SecretsRequestQueue::generateKeyData(
             const QString &currPluginName = it.key();
             // attempt to generate the bookkeeping db key
             QFuture<Sailfish::Crypto::KeyResult> future = QtConcurrent::run(
-                    controller()->threadPoolForPlugin(currPluginName).data(),
+                    controller()->threadPoolForPlugin(currPluginName).toStrongRef().data(),
                     Sailfish::Crypto::Daemon::ApiImpl::CryptoPluginFunctionWrapper::generateKey,
                     Sailfish::Crypto::PluginAndCustomParams(it.value(), QVariantMap()),
                     keyTemplate,
@@ -642,7 +642,7 @@ bool Daemon::ApiImpl::SecretsRequestQueue::generateKeyData(
                 // attempt to generate the devicelock key
                 kdfParams.setIterations(16000);
                 future = QtConcurrent::run(
-                    controller()->threadPoolForPlugin(currPluginName).data(),
+                    controller()->threadPoolForPlugin(currPluginName).toStrongRef().data(),
                     Sailfish::Crypto::Daemon::ApiImpl::CryptoPluginFunctionWrapper::generateKey,
                     Sailfish::Crypto::PluginAndCustomParams(it.value(), QVariantMap()),
                     keyTemplate,
@@ -662,7 +662,7 @@ bool Daemon::ApiImpl::SecretsRequestQueue::generateKeyData(
     } else {
         // attempt to generate the bookkeeping db key
         QFuture<Sailfish::Crypto::KeyResult> future = QtConcurrent::run(
-                controller()->threadPoolForPlugin(cplugin->name()).data(),
+                controller()->threadPoolForPlugin(cplugin->name()).toStrongRef().data(),
                 Sailfish::Crypto::Daemon::ApiImpl::CryptoPluginFunctionWrapper::generateKey,
                 Sailfish::Crypto::PluginAndCustomParams(cplugin, QVariantMap()),
                 keyTemplate,
@@ -675,7 +675,7 @@ bool Daemon::ApiImpl::SecretsRequestQueue::generateKeyData(
             // attempt to generate the devicelock key
             kdfParams.setIterations(16000);
             future = QtConcurrent::run(
-                controller()->threadPoolForPlugin(cplugin->name()).data(),
+                controller()->threadPoolForPlugin(cplugin->name()).toStrongRef().data(),
                 Sailfish::Crypto::Daemon::ApiImpl::CryptoPluginFunctionWrapper::generateKey,
                 Sailfish::Crypto::PluginAndCustomParams(cplugin, QVariantMap()),
                 keyTemplate,
@@ -713,7 +713,7 @@ bool Daemon::ApiImpl::SecretsRequestQueue::generateKeyData(
 
     Sailfish::Crypto::Daemon::ApiImpl::CryptoStoragePluginWrapper *wrapper(cryptoStoragePluginWrapper(cplugin->name()));
     QFuture<Sailfish::Crypto::TagDataResult> future = QtConcurrent::run(
-            controller()->threadPoolForPlugin(cplugin->name()).data(),
+            controller()->threadPoolForPlugin(cplugin->name()).toStrongRef().data(),
             Sailfish::Crypto::Daemon::ApiImpl::CryptoPluginFunctionWrapper::encrypt,
             Sailfish::Crypto::PluginWrapperAndCustomParams(cplugin, wrapper, QVariantMap()),
             Sailfish::Crypto::DataAndIV(plaintext, iv),

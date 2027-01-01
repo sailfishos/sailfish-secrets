@@ -176,7 +176,11 @@ static bool matchRule(const Sailfish::Crypto::Key::FilterData &keyData,
 {
     if (filter.compare("email") == 0) {
         return keyData.contains("User-Emails")
+#if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
+            && keyData.value("User-Emails").split(',', Qt::SkipEmptyParts).contains(value);
+#else
             && keyData.value("User-Emails").split(',', QString::SkipEmptyParts).contains(value);
+#endif
     } else if (filter.compare("canSign") == 0) {
         return true;
     } else if (filter.compare("canEncrypt") == 0) {

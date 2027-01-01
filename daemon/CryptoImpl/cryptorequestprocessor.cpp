@@ -122,7 +122,7 @@ LockCodeRequest::LockStatus Daemon::ApiImpl::RequestProcessor::queryLockStatusPl
 
     QFuture<bool> future
             = QtConcurrent::run(
-                    m_requestQueue->controller()->threadPoolForPlugin(pluginName).data(),
+                    m_requestQueue->controller()->threadPoolForPlugin(pluginName).toStrongRef().data(),
                     CryptoPluginFunctionWrapper::isLocked,
                     m_cryptoPlugins[pluginName]);
     future.waitForFinished();
@@ -138,7 +138,7 @@ bool Daemon::ApiImpl::RequestProcessor::lockPlugin(
 
     QFuture<bool> future
             = QtConcurrent::run(
-                    m_requestQueue->controller()->threadPoolForPlugin(pluginName).data(),
+                    m_requestQueue->controller()->threadPoolForPlugin(pluginName).toStrongRef().data(),
                     CryptoPluginFunctionWrapper::lock,
                     m_cryptoPlugins[pluginName]);
     future.waitForFinished();
@@ -155,7 +155,7 @@ bool Daemon::ApiImpl::RequestProcessor::unlockPlugin(
 
     QFuture<bool> future
             = QtConcurrent::run(
-                    m_requestQueue->controller()->threadPoolForPlugin(pluginName).data(),
+                    m_requestQueue->controller()->threadPoolForPlugin(pluginName).toStrongRef().data(),
                     CryptoPluginFunctionWrapper::unlock,
                     m_cryptoPlugins[pluginName],
                     lockCode);
@@ -174,7 +174,7 @@ bool Daemon::ApiImpl::RequestProcessor::setLockCodePlugin(
 
     QFuture<bool> future
             = QtConcurrent::run(
-                    m_requestQueue->controller()->threadPoolForPlugin(pluginName).data(),
+                    m_requestQueue->controller()->threadPoolForPlugin(pluginName).toStrongRef().data(),
                     CryptoPluginFunctionWrapper::setLockCode,
                     m_cryptoPlugins[pluginName],
                     oldCode,
@@ -241,7 +241,7 @@ Daemon::ApiImpl::RequestProcessor::generateRandomData(
 
     QFutureWatcher<DataResult> *watcher = new QFutureWatcher<DataResult>(this);
     QFuture<DataResult> future = QtConcurrent::run(
-                m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).data(),
+                m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).toStrongRef().data(),
                 CryptoPluginFunctionWrapper::generateRandomData,
                 PluginAndCustomParams(m_cryptoPlugins[cryptosystemProviderName], customParameters),
                 static_cast<quint64>(callerPid),
@@ -281,7 +281,7 @@ Daemon::ApiImpl::RequestProcessor::seedRandomDataGenerator(
 
     QFutureWatcher<Result> *watcher = new QFutureWatcher<Result>(this);
     QFuture<Result> future = QtConcurrent::run(
-                m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).data(),
+                m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).toStrongRef().data(),
                 CryptoPluginFunctionWrapper::seedRandomDataGenerator,
                 PluginAndCustomParams(m_cryptoPlugins[cryptosystemProviderName], customParameters),
                 static_cast<quint64>(callerPid),
@@ -322,7 +322,7 @@ Daemon::ApiImpl::RequestProcessor::generateInitializationVector(
 
     QFutureWatcher<DataResult> *watcher = new QFutureWatcher<DataResult>(this);
     QFuture<DataResult> future = QtConcurrent::run(
-                m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).data(),
+                m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).toStrongRef().data(),
                 CryptoPluginFunctionWrapper::generateInitializationVector,
                 PluginAndCustomParams(m_cryptoPlugins[cryptosystemProviderName], customParameters),
                 algorithm,
@@ -373,7 +373,7 @@ Daemon::ApiImpl::RequestProcessor::generateKey(
 
     QFutureWatcher<KeyResult> *watcher = new QFutureWatcher<KeyResult>(this);
     QFuture<KeyResult> future = QtConcurrent::run(
-                m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).data(),
+                m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).toStrongRef().data(),
                 CryptoPluginFunctionWrapper::generateKey,
                 PluginAndCustomParams(m_cryptoPlugins[cryptosystemProviderName], customParameters),
                 keyTemplate,
@@ -608,7 +608,7 @@ Daemon::ApiImpl::RequestProcessor::generateStoredKey_withKdfData(
         // generate the key, then store it separately in the storage plugin
         QFutureWatcher<KeyResult> *watcher = new QFutureWatcher<KeyResult>(this);
         QFuture<KeyResult> future = QtConcurrent::run(
-                    m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).data(),
+                    m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).toStrongRef().data(),
                     CryptoPluginFunctionWrapper::generateKey,
                     PluginAndCustomParams(m_cryptoPlugins[cryptosystemProviderName], customParameters),
                     keyTemplate,
@@ -688,7 +688,7 @@ Daemon::ApiImpl::RequestProcessor::generateStoredKey_inCryptoPlugin(
     Sailfish::Crypto::Daemon::ApiImpl::CryptoStoragePluginWrapper *wrapper(m_secrets->cryptoStoragePluginWrapper(cryptosystemProviderName));
     QFutureWatcher<KeyResult> *watcher = new QFutureWatcher<KeyResult>(this);
     QFuture<KeyResult> future = QtConcurrent::run(
-                m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).data(),
+                m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).toStrongRef().data(),
                 CryptoPluginFunctionWrapper::generateAndStoreKey,
                 PluginWrapperAndCustomParams(wrapper->cryptoPlugin(), wrapper, customParameters),
                 keyTemplate,
@@ -775,7 +775,7 @@ Daemon::ApiImpl::RequestProcessor::importKey(
 
     QFutureWatcher<KeyResult> *watcher = new QFutureWatcher<KeyResult>(this);
     QFuture<KeyResult> future = QtConcurrent::run(
-                m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).data(),
+                m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).toStrongRef().data(),
                 CryptoPluginFunctionWrapper::importKey,
                 PluginAndCustomParams(m_cryptoPlugins.value(cryptosystemProviderName),
                                       customParameters),
@@ -968,7 +968,7 @@ Daemon::ApiImpl::RequestProcessor::importStoredKey_withPassphrase(
         Sailfish::Crypto::Daemon::ApiImpl::CryptoStoragePluginWrapper *wrapper(m_secrets->cryptoStoragePluginWrapper(cryptosystemProviderName));
         QFutureWatcher<KeyResult> *watcher = new QFutureWatcher<KeyResult>(this);
         QFuture<KeyResult> future = QtConcurrent::run(
-                    m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).data(),
+                    m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).toStrongRef().data(),
                     CryptoPluginFunctionWrapper::importAndStoreKey,
                     PluginWrapperAndCustomParams(wrapper->cryptoPlugin(),
                                                  wrapper,
@@ -1011,7 +1011,7 @@ Daemon::ApiImpl::RequestProcessor::importStoredKey_withPassphrase(
     } else {
         QFutureWatcher<KeyResult> *watcher = new QFutureWatcher<KeyResult>(this);
         QFuture<KeyResult> future = QtConcurrent::run(
-                    m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).data(),
+                    m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).toStrongRef().data(),
                     CryptoPluginFunctionWrapper::importKey,
                     PluginAndCustomParams(m_cryptoPlugins.value(cryptosystemProviderName),
                                           customParameters),
@@ -1109,7 +1109,7 @@ Daemon::ApiImpl::RequestProcessor::storedKey(
     if (m_cryptoPlugins.contains(identifier.storagePluginName())) {
         QFutureWatcher<KeyResult> *watcher = new QFutureWatcher<KeyResult>(this);
         QFuture<KeyResult> future = QtConcurrent::run(
-                    m_requestQueue->controller()->threadPoolForPlugin(identifier.storagePluginName()).data(),
+                    m_requestQueue->controller()->threadPoolForPlugin(identifier.storagePluginName()).toStrongRef().data(),
                     CryptoPluginFunctionWrapper::storedKey,
                     m_cryptoPlugins[identifier.storagePluginName()],
                     identifier,
@@ -1268,7 +1268,7 @@ Daemon::ApiImpl::RequestProcessor::calculateDigest(
 
     QFutureWatcher<DataResult> *watcher = new QFutureWatcher<DataResult>(this);
     QFuture<DataResult> future = QtConcurrent::run(
-                m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).data(),
+                m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).toStrongRef().data(),
                 CryptoPluginFunctionWrapper::calculateDigest,
                 PluginAndCustomParams(cryptoPlugin, customParameters),
                 data,
@@ -1385,7 +1385,7 @@ Daemon::ApiImpl::RequestProcessor::sign(
     Sailfish::Crypto::Daemon::ApiImpl::CryptoStoragePluginWrapper *wrapper(m_secrets->cryptoStoragePluginWrapper(cryptosystemProviderName));
     QFutureWatcher<DataResult> *watcher = new QFutureWatcher<DataResult>(this);
     QFuture<DataResult> future = QtConcurrent::run(
-                m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).data(),
+                m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).toStrongRef().data(),
                 CryptoPluginFunctionWrapper::sign,
                 PluginWrapperAndCustomParams(cryptoPlugin, wrapper, customParameters),
                 data,
@@ -1427,7 +1427,7 @@ Daemon::ApiImpl::RequestProcessor::sign_withKey(
     Sailfish::Crypto::Daemon::ApiImpl::CryptoStoragePluginWrapper *wrapper(m_secrets->cryptoStoragePluginWrapper(cryptoPluginName));
     QFutureWatcher<DataResult> *watcher = new QFutureWatcher<DataResult>(this);
     QFuture<DataResult> future = QtConcurrent::run(
-                m_requestQueue->controller()->threadPoolForPlugin(cryptoPluginName).data(),
+                m_requestQueue->controller()->threadPoolForPlugin(cryptoPluginName).toStrongRef().data(),
                 CryptoPluginFunctionWrapper::sign,
                 PluginWrapperAndCustomParams(m_cryptoPlugins[cryptoPluginName], wrapper, customParameters),
                 data,
@@ -1468,7 +1468,7 @@ Daemon::ApiImpl::RequestProcessor::sign_withCollectionKey(
     Sailfish::Crypto::Daemon::ApiImpl::CryptoStoragePluginWrapper *wrapper(m_secrets->cryptoStoragePluginWrapper(cryptoPluginName));
     QFutureWatcher<DataResult> *watcher = new QFutureWatcher<DataResult>(this);
     QFuture<DataResult> future = QtConcurrent::run(
-                m_requestQueue->controller()->threadPoolForPlugin(cryptoPluginName).data(),
+                m_requestQueue->controller()->threadPoolForPlugin(cryptoPluginName).toStrongRef().data(),
                 CryptoPluginFunctionWrapper::sign,
                 PluginWrapperAndCustomParams(m_cryptoPlugins[cryptoPluginName], wrapper, customParameters),
                 data,
@@ -1587,7 +1587,7 @@ Daemon::ApiImpl::RequestProcessor::verify(
     Sailfish::Crypto::Daemon::ApiImpl::CryptoStoragePluginWrapper *wrapper(m_secrets->cryptoStoragePluginWrapper(cryptosystemProviderName));
     QFutureWatcher<ValidatedResult> *watcher = new QFutureWatcher<ValidatedResult>(this);
     QFuture<ValidatedResult> future = QtConcurrent::run(
-                m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).data(),
+                m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).toStrongRef().data(),
                 CryptoPluginFunctionWrapper::verify,
                 PluginWrapperAndCustomParams(cryptoPlugin, wrapper, customParameters),
                 signature,
@@ -1631,7 +1631,7 @@ Daemon::ApiImpl::RequestProcessor::verify_withKey(
     Sailfish::Crypto::Daemon::ApiImpl::CryptoStoragePluginWrapper *wrapper(m_secrets->cryptoStoragePluginWrapper(cryptoPluginName));
     QFutureWatcher<ValidatedResult> *watcher = new QFutureWatcher<ValidatedResult>(this);
     QFuture<ValidatedResult> future = QtConcurrent::run(
-                m_requestQueue->controller()->threadPoolForPlugin(cryptoPluginName).data(),
+                m_requestQueue->controller()->threadPoolForPlugin(cryptoPluginName).toStrongRef().data(),
                 CryptoPluginFunctionWrapper::verify,
                 PluginWrapperAndCustomParams(m_cryptoPlugins[cryptoPluginName], wrapper, customParameters),
                 signature,
@@ -1674,7 +1674,7 @@ Daemon::ApiImpl::RequestProcessor::verify_withCollectionKey(
     Sailfish::Crypto::Daemon::ApiImpl::CryptoStoragePluginWrapper *wrapper(m_secrets->cryptoStoragePluginWrapper(cryptoPluginName));
     QFutureWatcher<ValidatedResult> *watcher = new QFutureWatcher<ValidatedResult>(this);
     QFuture<ValidatedResult> future = QtConcurrent::run(
-                m_requestQueue->controller()->threadPoolForPlugin(cryptoPluginName).data(),
+                m_requestQueue->controller()->threadPoolForPlugin(cryptoPluginName).toStrongRef().data(),
                 CryptoPluginFunctionWrapper::verify,
                 PluginWrapperAndCustomParams(m_cryptoPlugins[cryptoPluginName], wrapper, customParameters),
                 signature,
@@ -1801,7 +1801,7 @@ Daemon::ApiImpl::RequestProcessor::encrypt(
     Sailfish::Crypto::Daemon::ApiImpl::CryptoStoragePluginWrapper *wrapper(m_secrets->cryptoStoragePluginWrapper(cryptosystemProviderName));
     QFutureWatcher<TagDataResult> *watcher = new QFutureWatcher<TagDataResult>(this);
     QFuture<TagDataResult> future = QtConcurrent::run(
-                m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).data(),
+                m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).toStrongRef().data(),
                 CryptoPluginFunctionWrapper::encrypt,
                 PluginWrapperAndCustomParams(cryptoPlugin, wrapper, customParameters),
                 DataAndIV(data, iv),
@@ -1860,7 +1860,7 @@ Daemon::ApiImpl::RequestProcessor::encrypt_withKey(
     Sailfish::Crypto::Daemon::ApiImpl::CryptoStoragePluginWrapper *wrapper(m_secrets->cryptoStoragePluginWrapper(cryptoPluginName));
     QFutureWatcher<TagDataResult> *watcher = new QFutureWatcher<TagDataResult>(this);
     QFuture<TagDataResult> future = QtConcurrent::run(
-                m_requestQueue->controller()->threadPoolForPlugin(cryptoPluginName).data(),
+                m_requestQueue->controller()->threadPoolForPlugin(cryptoPluginName).toStrongRef().data(),
                 CryptoPluginFunctionWrapper::encrypt,
                 PluginWrapperAndCustomParams(m_cryptoPlugins[cryptoPluginName], wrapper, customParameters),
                 DataAndIV(data, iv),
@@ -1907,7 +1907,7 @@ Daemon::ApiImpl::RequestProcessor::encrypt_withCollectionKey(
     Sailfish::Crypto::Daemon::ApiImpl::CryptoStoragePluginWrapper *wrapper(m_secrets->cryptoStoragePluginWrapper(cryptoPluginName));
     QFutureWatcher<TagDataResult> *watcher = new QFutureWatcher<TagDataResult>(this);
     QFuture<TagDataResult> future = QtConcurrent::run(
-                m_requestQueue->controller()->threadPoolForPlugin(cryptoPluginName).data(),
+                m_requestQueue->controller()->threadPoolForPlugin(cryptoPluginName).toStrongRef().data(),
                 CryptoPluginFunctionWrapper::encrypt,
                 PluginWrapperAndCustomParams(m_cryptoPlugins[cryptoPluginName], wrapper, customParameters),
                 DataAndIV(data, iv),
@@ -2038,7 +2038,7 @@ Daemon::ApiImpl::RequestProcessor::decrypt(
     Sailfish::Crypto::Daemon::ApiImpl::CryptoStoragePluginWrapper *wrapper(m_secrets->cryptoStoragePluginWrapper(cryptosystemProviderName));
     QFutureWatcher<VerifiedDataResult> *watcher = new QFutureWatcher<VerifiedDataResult>(this);
     QFuture<VerifiedDataResult> future = QtConcurrent::run(
-                m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).data(),
+                m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).toStrongRef().data(),
                 CryptoPluginFunctionWrapper::decrypt,
                 PluginWrapperAndCustomParams(cryptoPlugin, wrapper, customParameters),
                 DataAndIV(data, iv),
@@ -2086,7 +2086,7 @@ Daemon::ApiImpl::RequestProcessor::decrypt_withKey(
     Sailfish::Crypto::Daemon::ApiImpl::CryptoStoragePluginWrapper *wrapper(m_secrets->cryptoStoragePluginWrapper(cryptoPluginName));
     QFutureWatcher<VerifiedDataResult> *watcher = new QFutureWatcher<VerifiedDataResult>(this);
     QFuture<VerifiedDataResult> future = QtConcurrent::run(
-                m_requestQueue->controller()->threadPoolForPlugin(cryptoPluginName).data(),
+                m_requestQueue->controller()->threadPoolForPlugin(cryptoPluginName).toStrongRef().data(),
                 CryptoPluginFunctionWrapper::decrypt,
                 PluginWrapperAndCustomParams(m_cryptoPlugins[cryptoPluginName], wrapper, customParameters),
                 DataAndIV(data, iv),
@@ -2133,7 +2133,7 @@ Daemon::ApiImpl::RequestProcessor::decrypt_withCollectionKey(
     Sailfish::Crypto::Daemon::ApiImpl::CryptoStoragePluginWrapper *wrapper(m_secrets->cryptoStoragePluginWrapper(cryptoPluginName));
     QFutureWatcher<VerifiedDataResult> *watcher = new QFutureWatcher<VerifiedDataResult>(this);
     QFuture<VerifiedDataResult> future = QtConcurrent::run(
-                m_requestQueue->controller()->threadPoolForPlugin(cryptoPluginName).data(),
+                m_requestQueue->controller()->threadPoolForPlugin(cryptoPluginName).toStrongRef().data(),
                 CryptoPluginFunctionWrapper::decrypt,
                 PluginWrapperAndCustomParams(m_cryptoPlugins[cryptoPluginName], wrapper, customParameters),
                 DataAndIV(data, iv),
@@ -2261,7 +2261,7 @@ Daemon::ApiImpl::RequestProcessor::initializeCipherSession(
     Sailfish::Crypto::Daemon::ApiImpl::CryptoStoragePluginWrapper *wrapper(m_secrets->cryptoStoragePluginWrapper(cryptosystemProviderName));
     QFutureWatcher<CipherSessionTokenResult> *watcher = new QFutureWatcher<CipherSessionTokenResult>(this);
     QFuture<CipherSessionTokenResult> future = QtConcurrent::run(
-                m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).data(),
+                m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).toStrongRef().data(),
                 CryptoPluginFunctionWrapper::initializeCipherSession,
                 PluginWrapperAndCustomParams(cryptoPlugin, wrapper, customParameters),
                 callerPid,
@@ -2313,7 +2313,7 @@ Daemon::ApiImpl::RequestProcessor::initializeCipherSession_withKey(
     Sailfish::Crypto::Daemon::ApiImpl::CryptoStoragePluginWrapper *wrapper(m_secrets->cryptoStoragePluginWrapper(cryptoPluginName));
     QFutureWatcher<CipherSessionTokenResult> *watcher = new QFutureWatcher<CipherSessionTokenResult>(this);
     QFuture<CipherSessionTokenResult> future = QtConcurrent::run(
-                m_requestQueue->controller()->threadPoolForPlugin(cryptoPluginName).data(),
+                m_requestQueue->controller()->threadPoolForPlugin(cryptoPluginName).toStrongRef().data(),
                 CryptoPluginFunctionWrapper::initializeCipherSession,
                 PluginWrapperAndCustomParams(m_cryptoPlugins[cryptoPluginName], wrapper, customParameters),
                 callerPid,
@@ -2364,7 +2364,7 @@ Daemon::ApiImpl::RequestProcessor::initializeCipherSession_withCollectionKey(
     Sailfish::Crypto::Daemon::ApiImpl::CryptoStoragePluginWrapper *wrapper(m_secrets->cryptoStoragePluginWrapper(cryptoPluginName));
     QFutureWatcher<CipherSessionTokenResult> *watcher = new QFutureWatcher<CipherSessionTokenResult>(this);
     QFuture<CipherSessionTokenResult> future = QtConcurrent::run(
-                m_requestQueue->controller()->threadPoolForPlugin(cryptoPluginName).data(),
+                m_requestQueue->controller()->threadPoolForPlugin(cryptoPluginName).toStrongRef().data(),
                 CryptoPluginFunctionWrapper::initializeCipherSession,
                 PluginWrapperAndCustomParams(m_cryptoPlugins[cryptoPluginName], wrapper, customParameters),
                 callerPid,
@@ -2407,7 +2407,7 @@ Daemon::ApiImpl::RequestProcessor::updateCipherSessionAuthentication(
 
     QFutureWatcher<Result> *watcher = new QFutureWatcher<Result>(this);
     QFuture<Result> future = QtConcurrent::run(
-                m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).data(),
+                m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).toStrongRef().data(),
                 CryptoPluginFunctionWrapper::updateCipherSessionAuthentication,
                 PluginAndCustomParams(cryptoPlugin, customParameters),
                 callerPid,
@@ -2446,7 +2446,7 @@ Daemon::ApiImpl::RequestProcessor::updateCipherSession(
 
     QFutureWatcher<DataResult> *watcher = new QFutureWatcher<DataResult>(this);
     QFuture<DataResult> future = QtConcurrent::run(
-                m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).data(),
+                m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).toStrongRef().data(),
                 CryptoPluginFunctionWrapper::updateCipherSession,
                 PluginAndCustomParams(cryptoPlugin, customParameters),
                 callerPid,
@@ -2489,7 +2489,7 @@ Daemon::ApiImpl::RequestProcessor::finalizeCipherSession(
 
     QFutureWatcher<VerifiedDataResult> *watcher = new QFutureWatcher<VerifiedDataResult>(this);
     QFuture<VerifiedDataResult> future = QtConcurrent::run(
-                m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).data(),
+                m_requestQueue->controller()->threadPoolForPlugin(cryptosystemProviderName).toStrongRef().data(),
                 CryptoPluginFunctionWrapper::finalizeCipherSession,
                 PluginAndCustomParams(cryptoPlugin, customParameters),
                 callerPid,
